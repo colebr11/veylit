@@ -289,6 +289,18 @@ final class SystemMonitor {
             CFRunLoopAddSource(CFRunLoopGetMain(), runLoopSource, .defaultMode)
         }
         volumeWatcher.start { Task { @MainActor in SystemMonitor.shared.refreshAudio() } }
+        syncBrightness()
+    }
+
+    func syncBrightness() {
+        if !P.hudBrightness {
+            keyMonitors.forEach(NSEvent.removeMonitor)
+            keyMonitors.removeAll()
+            brightnessTimer?.invalidate()
+            brightnessTimer = nil
+            return
+        }
+        guard brightnessTimer == nil else { return }
         if let b = MediaEngine.shared.brightness() { SystemModel.shared.brightness = b; lastBrightness = b }
         // Brightness keys arrive as "system defined" events (NX_KEYTYPE_BRIGHTNESS_UP = 2,
         // DOWN = 3). Remember when one was pressed so only deliberate changes show the HUD.
@@ -425,6 +437,15 @@ final class CalendarEngine {
     private var requesting = false
 
     func start() {
+        if !P.showCalendar {
+            if let observer { NotificationCenter.default.removeObserver(observer) }
+            observer = nil
+            timer?.invalidate()
+            timer = nil
+            refresh()
+            return
+        }
+        guard observer == nil else { return }
         observer = NotificationCenter.default.addObserver(forName: .EKEventStoreChanged, object: nil, queue: .main) { _ in
             Task { @MainActor in CalendarEngine.shared.refresh() }
         }
@@ -492,6 +513,7 @@ final class CalendarEngine {
             let count = calendars.count
             Task { @MainActor in
                 CalendarEngine.shared.loading = false
+                guard P.showCalendar else { return }
                 let m = CalendarModel.shared
                 if m.title != title { m.title = title }
                 if m.start != start { m.start = start }

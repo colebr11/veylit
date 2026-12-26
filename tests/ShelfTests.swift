@@ -90,8 +90,9 @@ MainActor.assumeIsolated {
     check(Unlock.fresh(now, now: now.addingTimeInterval(299)) && !Unlock.fresh(now, now: now.addingTimeInterval(301)) && !Unlock.fresh(now, now: now.addingTimeInterval(-60)), "five minutes, and not fooled by the clock going back")
     P.defaults.removeObject(forKey: Unlock.Place.clips.rawValue)
 
-    // The smaller island, and Desktops until someone turns it on.
-    check(!P.bool("spacesTab", false) && !P.spaces && !P.spacesDrag, "Desktops is off by default")
+    check(P.spaces && P.spacesDrag && !P.spacesPictures, "Desktops and window dragging are on without thumbnails")
+    check(!P.undo && !IslandTab.bar.contains(.recent), "Undo is off by default")
+    check(P.airPods && !P.bluetooth, "AirPods battery is separate from the device list")
     let m = IslandModel.shared; m.mode = .expanded
     let regular = m.targetSize; m.compact = true
     check(m.targetSize.width < regular.width, "Compact is narrower")

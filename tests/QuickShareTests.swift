@@ -459,7 +459,13 @@ func testModel() async throws {
     check(listed([]).isEmpty && listed([sighting("aaaa")]) == ["aaaa"], "and returns when it announces itself again")
     silent.add("aaaa")
     check(listed([sighting("aaaa", scanned: true)]) == ["aaaa"], "or as soon as it scans a code")
-    let plans = await MainActor.run { [DropModel.shared.plan(for: one, forced: nil), DropModel.shared.plan(for: one, forced: .bluetooth)] }
+    let plans = await MainActor.run {
+        let model = DropModel.shared
+        check(model.plan(for: one, forced: .quickShare).isEmpty, "Android sharing is off by default")
+        P.set(true, "dropAndroid")
+        defer { P.defaults.removeObject(forKey: "dropAndroid") }
+        return [model.plan(for: one, forced: nil), model.plan(for: one, forced: .bluetooth)]
+    }
     check(plans == [[.quickShare], []], "phones only ever go through Quick Share")
 }
 

@@ -34,6 +34,7 @@ struct BTDevice: Identifiable, Equatable {
         }
     }
     var isAudio: Bool { [.airpods, .airpodsPro, .airpodsMax, .beats, .headphones, .speaker].contains(kind) }
+
     var isEarbuds: Bool { [.airpods, .airpodsPro].contains(kind) }
     var hasBattery: Bool { single != nil || left != nil || right != nil || caseLevel != nil }
     /// The lowest reported level — the one that matters.
@@ -67,10 +68,10 @@ final class DevicesModel {
 
     var connected: [BTDevice] { devices.filter(\.connected) }
     var connectedAudio: BTDevice? { connected.first(where: \.isAudio) }
-    var nearbyAudio: [BTDevice] { devices.filter { !$0.connected && $0.isAudio }.prefix(3).map { $0 } }
+    var nearbyAudio: [BTDevice] { P.bluetooth ? devices.filter { !$0.connected && $0.isAudio }.prefix(3).map { $0 } : [] }
 
     var cardHeight: CGFloat {
-        let rows = 1 + connected.count + nearbyAudio.count
+        let rows = max(1, (P.hudBattery ? 1 : 0) + connected.count + nearbyAudio.count)
         return min(196, CGFloat(rows) * 46 + (nearbyAudio.isEmpty ? 0 : 22))
     }
 }
@@ -90,7 +91,21 @@ final class BluetoothEngine: NSObject, CBCentralManagerDelegate {
     /// Bluetooth permission prompt — which would freeze the island. So check
     /// permission first and ask through CoreBluetooth, which never blocks.
     func start() {
-        guard P.bluetooth, !started else { return }
+        guard P.airPods || P.bluetooth else {
+            central = nil
+            connectNote?.unregister()
+            connectNote = nil
+            disconnectNotes.values.forEach { $0.unregister() }
+            disconnectNotes.removeAll()
+            timer?.invalidate()
+            timer = nil
+            started = false
+            DevicesModel.shared.devices = []
+            DevicesModel.shared.lastConnected = nil
+            return
+        }
+        if started { refresh(announce: nil); return }
+        guard central == nil else { return }
         switch CBManager.authorization {
         case .allowedAlways:
             begin()
@@ -105,6 +120,7 @@ final class BluetoothEngine: NSObject, CBCentralManagerDelegate {
     nonisolated func centralManagerDidUpdateState(_ central: CBCentralManager) {
         Task { @MainActor in
             let engine = BluetoothEngine.shared
+            guard engine.central === central else { return }
             if CBManager.authorization == .allowedAlways { engine.begin() }
             else if CBManager.authorization != .notDetermined { DevicesModel.shared.status = "Bluetooth access is off. Allow Veylit in System Settings → Privacy & Security → Bluetooth." }
             engine.central = nil
@@ -125,9 +141,6 @@ final class BluetoothEngine: NSObject, CBCentralManagerDelegate {
 
     @objc private func connected(_ note: IOBluetoothUserNotification, device: IOBluetoothDevice) {
         let address = device.addressString ?? UUID().uuidString
-        if disconnectNotes[address] == nil {
-            disconnectNotes[address] = device.register(forDisconnectNotification: self, selector: #selector(disconnected(_:device:)))
-        }
         // Battery values arrive a moment after the link comes up.
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { BluetoothEngine.shared.refresh(announce: address) }
     }
@@ -145,20 +158,29 @@ final class BluetoothEngine: NSObject, CBCentralManagerDelegate {
     }
 
     func refresh(announce address: String?) {
+        guard started, P.airPods || P.bluetooth else { return }
         let paired = (IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice]) ?? []
         let list: [BTDevice] = paired.compactMap { d in
             guard let name = d.name, let id = d.addressString else { return nil }
+            let kind = BTDevice.kind(name: name, major: d.deviceClassMajor, minor: d.deviceClassMinor)
+            let airPods = [BTDevice.Kind.airpods, .airpodsPro, .airpodsMax].contains(kind)
+            guard airPods ? P.airPods : P.bluetooth else { return nil }
             if d.isConnected(), disconnectNotes[id] == nil {
                 disconnectNotes[id] = d.register(forDisconnectNotification: self, selector: #selector(disconnected(_:device:)))
             }
-            return BTDevice(id: id, name: name, kind: BTDevice.kind(name: name, major: d.deviceClassMajor, minor: d.deviceClassMinor),
+            return BTDevice(id: id, name: name, kind: kind,
                             connected: d.isConnected(),
                             single: Self.level(d, "batteryPercentSingle") ?? Self.level(d, "batteryPercentCombined"),
                             left: Self.level(d, "batteryPercentLeft"), right: Self.level(d, "batteryPercentRight"),
                             caseLevel: Self.level(d, "batteryPercentCase"))
         }.sorted { ($0.connected ? 0 : 1, $0.name) < ($1.connected ? 0 : 1, $1.name) }
         let model = DevicesModel.shared
+        let connected = Set(list.filter(\.connected).map(\.id))
+        for id in disconnectNotes.keys where !connected.contains(id) {
+            disconnectNotes.removeValue(forKey: id)?.unregister()
+        }
         if model.devices != list { model.devices = list }
+        if let last = model.lastConnected, !list.contains(where: { $0.id == last.id }) { model.lastConnected = nil }
         if let address, let device = list.first(where: { $0.id == address && $0.connected }) {
             model.lastConnected = device
             if device.isAudio { LivingLight.shared.moment(warm: false) }
@@ -273,9 +295,14 @@ struct DevicesCard: View {
         let sys = SystemModel.shared
         ScrollView(showsIndicators: false) {
             VStack(spacing: 4) {
-                DeviceRow(symbol: "laptopcomputer", name: Self.macName,
-                          detail: sys.plugged ? (sys.charging ? "Charging" : "Connected to power") : "On battery") {
-                    if sys.hasBattery { LevelPill(level: sys.batteryLevel, charging: sys.plugged) }
+                if P.hudBattery {
+                    DeviceRow(symbol: "laptopcomputer", name: Self.macName,
+                              detail: sys.plugged ? (sys.charging ? "Charging" : "Connected to power") : "On battery") {
+                        if sys.hasBattery { LevelPill(level: sys.batteryLevel, charging: sys.plugged) }
+                    }
+                }
+                if !P.hudBattery && model.connected.isEmpty && model.nearbyAudio.isEmpty {
+                    Text("No connected devices").foregroundStyle(Ink.secondary).frame(height: 42)
                 }
                 ForEach(model.connected) { d in
                     DeviceRow(symbol: d.symbol, name: d.name, detail: d.isAudio ? "Connected · audio" : "Connected") {
@@ -284,8 +311,10 @@ struct DevicesCard: View {
                                 LevelPill(level: d.left, label: "L"); LevelPill(level: d.right, label: "R")
                                 if d.caseLevel != nil { LevelPill(level: d.caseLevel, label: "Case") }
                             } else if let level = d.single ?? d.lowest { LevelPill(level: level) }
-                            Button { BluetoothEngine.shared.disconnect(d.id) } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Ink.secondary) }
-                                .buttonStyle(IconButtonStyle(size: 22)).help("Disconnect")
+                            if P.bluetooth {
+                                Button { BluetoothEngine.shared.disconnect(d.id) } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Ink.secondary) }
+                                    .buttonStyle(IconButtonStyle(size: 22)).help("Disconnect")
+                            }
                         }
                     }
                 }

@@ -401,7 +401,7 @@ struct ExpandedContent: View {
     }
 
     @ViewBuilder private func card(_ tab: IslandTab) -> some View {
-        if Activities.shared.privacy && [.today, .recent, .spaces].contains(tab) {
+        if tab.hiddenForPrivacy {
             PrivateCard()
         } else {
             switch tab {
@@ -409,6 +409,7 @@ struct ExpandedContent: View {
             case .today: TodayCard()
             case .focus: FocusCard()
             case .spaces: SpacesCard()
+            case .clipboard: ClipboardCard()
             case .shelf: ShelfCard()
             case .drop: DropCard()
             case .recent: RecentCard()
@@ -425,7 +426,7 @@ struct IslandHeader: View {
         HStack(spacing: 2) {
             TabBar().layoutPriority(1)
             Spacer(minLength: 4)
-            StatusButton(selected: model.tab == .devices)
+            if P.airPods || P.bluetooth || P.hudBattery { StatusButton(selected: model.tab == .devices) }
             Button { NoteWindow.shared.show() } label: {
                 Image(systemName: "square.and.pencil").font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.secondary)
             }
@@ -513,7 +514,7 @@ private struct TabPill: View {
         switch tab {
         case .focus: return Activities.shared.hasTimer
         case .shelf: return !Activities.shared.files.isEmpty
-        case .today: return LiveCenter.shared.alarmRinging || !LiveCenter.shared.activities.isEmpty || LiveCenter.shared.alarmDate != nil
+        case .today: return LiveCenter.shared.alarmRinging || !LiveCenter.shared.activities.isEmpty || (P.alarms && LiveCenter.shared.alarmDate != nil)
         case .media: return MediaModel.shared.playing
         default: return false
         }
@@ -540,7 +541,7 @@ private struct StatusButton: View {
                     Image(systemName: audio.symbol).font(.system(size: 11, weight: .semibold))
                         .help(audio.name + (audio.lowest.map { " · \($0)%" } ?? ""))
                 }
-                if sys.hasBattery {
+                if P.hudBattery && sys.hasBattery {
                     let tint = sys.batteryLevel <= 20 && !sys.plugged ? Color.red : (sys.plugged ? Ink.focus : nil)
                     Text("\(sys.batteryLevel)%").monospacedDigit().lineLimit(1).fixedSize()
                         .foregroundStyle(audio == nil ? (selected ? Ink.primary : Ink.secondary) : tint ?? (selected ? Ink.primary : Ink.secondary))
@@ -548,6 +549,8 @@ private struct StatusButton: View {
                     if audio == nil {
                         Image(systemName: sys.batterySymbol).font(.system(size: 12)).symbolRenderingMode(.hierarchical).foregroundStyle(tint ?? Ink.secondary)
                     }
+                } else if let level = audio?.lowest {
+                    Text("\(level)%").monospacedDigit()
                 } else if audio == nil {
                     Image(systemName: "headphones").font(.system(size: 11, weight: .semibold))
                 }

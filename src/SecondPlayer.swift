@@ -28,36 +28,47 @@ final class SecondPlayer {
     /// The app macOS wouldn't let Veylit control, until it works again.
     private(set) var blocked: String?
 
-    @ObservationIgnored private var watching = false
+    @ObservationIgnored private var playerObservers: [NSObjectProtocol] = []
+    @ObservationIgnored private var terminationObserver: NSObjectProtocol?
     @ObservationIgnored var isRunning: (String) -> Bool = { !NSRunningApplication.runningApplications(withBundleIdentifier: $0).isEmpty }
 
     /// The one to show under what's playing, if there is one.
     var shown: Track? {
         let media = MediaModel.shared
-        guard media.active, !media.bundleID.isEmpty else { return nil }
+        guard P.secondPlayer, media.active, !media.bundleID.isEmpty else { return nil }
         return tracks.values
             .filter { $0.bundleID != media.bundleID && ($0.playing || Date().timeIntervalSince($0.changed) < Self.keep) }
             .max { ($0.playing ? 1 : 0, $0.changed) < ($1.playing ? 1 : 0, $1.changed) }
     }
 
     func start() {
-        guard !watching else { return }
-        watching = true
+        let center = DistributedNotificationCenter.default()
+        let workspace = NSWorkspace.shared.notificationCenter
+        guard P.secondPlayer else {
+            playerObservers.forEach(center.removeObserver)
+            playerObservers.removeAll()
+            if let terminationObserver { workspace.removeObserver(terminationObserver) }
+            terminationObserver = nil
+            tracks.removeAll()
+            return
+        }
+        guard playerObservers.isEmpty else { return }
         for (id, name) in Self.announcements {
-            DistributedNotificationCenter.default().addObserver(forName: .init(name), object: nil, queue: .main) { note in
+            let observer = center.addObserver(forName: .init(name), object: nil, queue: .main) { note in
                 let info = note.userInfo
                 let title = info?["Name"] as? String ?? "", artist = info?["Artist"] as? String ?? "", state = info?["Player State"] as? String ?? ""
                 MainActor.assumeIsolated { SecondPlayer.shared.heard(id, title: title, artist: artist, state: state) }
             }
+            playerObservers.append(observer)
         }
-        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { note in
+        terminationObserver = workspace.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { note in
             let id = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier ?? ""
             MainActor.assumeIsolated { SecondPlayer.shared.forget(id) }
         }
     }
 
     func heard(_ id: String, title: String, artist: String, state: String) {
-        guard Self.announcements[id] != nil else { return }
+        guard P.secondPlayer, Self.announcements[id] != nil else { return }
         guard !title.isEmpty, state != "Stopped" else { forget(id); return }
         let next = Track(bundleID: id, title: title, artist: artist, playing: state == "Playing")
         withAnimation(Motion.pick(Motion.morph)) { tracks[id] = next }
@@ -66,7 +77,7 @@ final class SecondPlayer {
     /// Called just before another app takes over, with what was on. The apps only
     /// announce changes, so a song that was already playing would be missed.
     func handOver(from media: MediaModel, to id: String) {
-        guard Self.announcements[media.bundleID] != nil, id != media.bundleID, !media.title.isEmpty, isRunning(media.bundleID) else { return }
+        guard P.secondPlayer, Self.announcements[media.bundleID] != nil, id != media.bundleID, !media.title.isEmpty, isRunning(media.bundleID) else { return }
         if let known = tracks[media.bundleID], known.title == media.title { return }
         tracks[media.bundleID] = Track(bundleID: media.bundleID, title: media.title, artist: media.artist, playing: media.playing)
     }

@@ -6,8 +6,9 @@
 
 import AppKit
 import LocalAuthentication
+import Observation
 
-@MainActor
+@MainActor @Observable
 final class Unlock {
     static let shared = Unlock()
 

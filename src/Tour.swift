@@ -59,13 +59,13 @@ struct TourStep {
 
     @MainActor static let all: [TourStep] = [
         TourStep(scene: .music, title: "Your notch does things now",
-                 detail: "Rest the pointer at the top of the screen, or press ⌃⌥Space. Music, meetings, timers and files live there.",
+                 detail: "Rest the pointer at the top of the screen, or press ⌃⌥Space. Music, timers and files live there.",
                  extra: .button("Open It") { IslandController.shared?.open(IslandModel.shared.tab) }),
-        TourStep(scene: .send, title: "Send to Windows and Android",
-                 detail: "Drag files onto the notch and pick a PC, or scan the code with a phone. Nothing to install on the other side.",
+        TourStep(scene: .send, title: P.dropAndroid ? "Send to Windows and Android" : "Send to Windows",
+                 detail: P.dropAndroid ? "Drag files onto the notch and pick a PC, or scan the code with a phone." : "Drag files onto the notch and pick a nearby Windows PC.",
                  extra: .button("Show Drop") { IslandController.shared?.open(.drop) }),
-        TourStep(scene: .copies, title: "Nothing gets lost",
-                 detail: "⌃⌥V opens a window with everything you copied today. ⌃⌥Z brings back an app you closed or a file you moved. ⌃⌥N opens a note.",
+        TourStep(scene: .copies, title: "Clipboard and notes",
+                 detail: "⌃⌥V opens copies from this session. Quitting clears them, including pins. ⌃⌥N opens a note.",
                  extra: .button("Show Clipboard") { ClipboardController.shared.show() }),
         TourStep(scene: .desktops, title: "Move windows between desktops",
                  detail: "Drag a window to the notch and drop it on another desktop.",
@@ -133,7 +133,7 @@ private struct TourView: View {
 
 /// Says plainly whether the tab is on, and what turning it on means.
 private struct DesktopsChoice: View {
-    @AppStorage("spacesTab") private var on = false
+    @AppStorage("spacesTab") private var on = true
     var body: some View {
         VStack(spacing: 8) {
             ChoiceRow(symbol: "square.grid.2x2.fill", title: on ? "Desktops is on" : "Desktops is off",

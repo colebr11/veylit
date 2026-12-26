@@ -1,5 +1,7 @@
 # Veylit Drop
 
+This guide comes from upstream Veylit. Its protocol notes, benchmarks and hardware results describe the original project. In this fork, Windows discovery is on by default. Enable Android Quick Share, paired-PC Bluetooth file transfer, download links or transfer history individually in **Settings → Drop**.
+
 AirDrop-style sending from a Mac to Windows PCs and Android phones, with **nothing to install on them**. Sections 1 to 8 are about Windows; [section 9](#9-android-phones) covers Android.
 
 Veylit speaks Windows' own *Nearby sharing* protocol, so the PC shows its normal "Accept / Decline" notification and saves to Downloads.
@@ -72,7 +74,7 @@ DropModel (DropEngine.swift)        discovery on demand · device merging · tra
 * **Identity:** a fresh P-256 device certificate is generated each launch, kept in memory and never stored, so PCs can't track the Mac across launches. Veylit identifies as an Apple tablet (CDP device type 7), because MS-CDP has no Mac type.
 * **Untrusted input:** every length is bounds-checked; Windows can only request blobs inside the files that were offered (index and range are checked, max 16 MB per request); Bond decoding has depth and size limits.
 * **Download links:** a 128-bit random token in the URL (compared in constant time); files are served by index only, never by path (traversal → 404); GET/HEAD only; expiry stops new downloads (running ones finish) and shuts the server down; at most 16 connections; `Content-Security-Policy`, `nosniff`, `no-store` and `no-referrer` headers; HTML is escaped. Links are **plain HTTP**: someone on the same network who sees the traffic could read it. The UI and Settings say so.
-* **Storage:** history and remembered PCs live in `~/Library/Application Support/Veylit/Drop/drop.json` (directory 0700, file 0600). No analytics; nothing leaves the Mac except to the PC you chose.
+* **Storage:** remembered devices and optional transfer history live in `~/Library/Application Support/Veylit/Drop/drop.json` (directory 0700, file 0600). Discovery can broadcast on the local network and probe remembered IP addresses. Turning off transfer history still allows Veylit to remember devices.
 * **Distribution:** `NSLocalNetworkUsageDescription` and `NSBluetoothAlwaysUsageDescription` are in Info.plist. Veylit isn't sandboxed. If it ever is, it will need `com.apple.security.network.client`, `network.server` and `device.bluetooth`. Notarization works as for the rest of Veylit (`VEYLIT_SIGN_IDENTITY`, `VEYLIT_NOTARY_PROFILE`). Ad-hoc builds lose the Bluetooth permission on every rebuild (TCC is tied to the signature), so use a stable signing identity for daily use.
 
 ## 5. Benchmarks (measured, not estimated)
@@ -123,10 +125,7 @@ If step 2 fails at the protocol level, the most likely suspects (where Veylit fo
 
 ## 8. Build
 
-```sh
-./scripts/build.sh         # universal Veylit.app + Veylit.dmg
-./scripts/test.sh          # island + Drop suites (VEYLIT_DROP_BIG=1 adds the 5 GB run)
-```
+See the [local build guide](BUILD.md) for this fork. The full test suite in `scripts/test.sh` includes the island and Drop tests. Setting `VEYLIT_DROP_BIG=1` adds a 5 GB transfer.
 
 For development, a receiver you can send to without a PC:
 

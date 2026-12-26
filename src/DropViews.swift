@@ -83,7 +83,7 @@ private struct DevicePicker: View {
         let m = DropModel.shared
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Text(armed ? "Send to" : "Drop files here to send them to a PC or phone")
+                Text(armed ? "Send to" : (P.dropAndroid ? "Drop files here to send them to a PC or phone" : "Drop files here to send them to a PC"))
                     .font(.system(size: 13, weight: .semibold)).foregroundStyle(armed ? Ink.secondary : Ink.primary)
                 Spacer(minLength: 4)
                 Button { m.showGuide(.setup) } label: { Image(systemName: "questionmark").font(.system(size: 10, weight: .bold)).foregroundStyle(Ink.secondary) }
@@ -101,7 +101,7 @@ private struct DevicePicker: View {
                     if m.linkIsBest { LinkTile(armed: armed, best: true) }
                     ForEach(m.devices) { d in DeviceTile(device: d, armed: armed).transition(.scale(scale: 0.6).combined(with: .opacity)) }
                     ForEach(m.absentRemembered.prefix(m.devices.isEmpty ? 2 : 1)) { r in GhostTile(device: r, armed: armed) }
-                    PhoneTile(armed: armed)
+                    if P.dropAndroid { PhoneTile(armed: armed) }
                     if P.dropLink && !m.linkIsBest { LinkTile(armed: armed) }
                     if m.devices.isEmpty { SearchHint().padding(.leading, 4) }
                 }
@@ -119,7 +119,7 @@ private struct SearchHint: View {
         let m = DropModel.shared
         VStack(alignment: .leading, spacing: 3) {
             Text(m.searchingLong ? "Nothing found yet" : "Looking for devices…").font(.system(size: 12, weight: .semibold))
-            Text(m.networkNote ?? m.bluetoothNote ?? (m.searchingLong ? "For a phone, choose Android phone. A PC's Wi-Fi is usually set to Public." : "Windows PCs need two settings first. Android phones just scan a code."))
+            Text(m.networkNote ?? m.bluetoothNote ?? (m.searchingLong ? "Check that your PC is on a private network." : "Turn on Nearby sharing on your Windows PC."))
                 .font(.system(size: 11)).foregroundStyle(Ink.tertiary).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 6) {
                 Button("Show Me How") { m.showGuide(m.searchingLong ? .notFound : .setup) }.buttonStyle(ChipButtonStyle())
@@ -445,7 +445,7 @@ struct DragTargets: View {
         let zone = IslandModel.shared.dragZone
         HStack(spacing: 10) {
             target(.shelf, symbol: "tray.and.arrow.down.fill", title: "Shelf", detail: "Keep it handy", active: zone == .shelf)
-            target(.drop, symbol: "paperplane.fill", title: "Drop", detail: "Send to a PC or phone", active: zone == .drop)
+            target(.drop, symbol: "paperplane.fill", title: "Drop", detail: P.dropAndroid ? "Send to a PC or phone" : "Send to a PC", active: zone == .drop)
         }
         .animation(Motion.pick(Motion.snappy), value: zone)
     }
@@ -574,28 +574,34 @@ struct DropPeekRow: View {
 
 struct DropPane: View {
     @AppStorage("dropEnabled") private var enabled = true
+    @AppStorage("dropAndroid") private var android = false
     @AppStorage("dropAutoDiscover") private var autoDiscover = true
     @AppStorage("dropPreference") private var preference = DropPreference.automatic.rawValue
-    @AppStorage("dropBluetoothPush") private var push = true
-    @AppStorage("dropLink") private var linkOn = true
+    @AppStorage("dropBluetoothPush") private var push = false
+    @AppStorage("dropLink") private var linkOn = false
     @AppStorage("dropLinkMinutes") private var minutes = 15
     @AppStorage("dropNotify") private var notify = true
     @AppStorage("dropSendAhead") private var ahead = false
-    @AppStorage("dropKeepHistory") private var keepHistory = true
+    @AppStorage("dropKeepHistory") private var keepHistory = false
 
     var body: some View {
         let m = DropModel.shared
         Form {
-            Section { PaneHeader(pane: .drop, detail: "Send files to Windows PCs and Android phones with the sharing they already have: Nearby sharing and Quick Share. Nothing to install on the other device.") }
+            Section { PaneHeader(pane: .drop, detail: "Send files to Windows PCs with Nearby sharing. You can also enable Android Quick Share.") }
             Section {
                 Toggle("Veylit Drop", isOn: $enabled)
+                    .onChange(of: enabled) { _, on in
+                        if !on, IslandModel.shared.tab == .drop { IslandModel.shared.select(.media) }
+                    }
                 Toggle("Look for devices automatically", isOn: $autoDiscover).disabled(!enabled)
+                Toggle("Android Quick Share", isOn: $android).disabled(!enabled)
+                    .onChange(of: android) { _, _ in m.syncAndroid() }
                 Picker("Connect using", selection: $preference) {
                     ForEach(DropPreference.allCases) { Text($0.title).tag($0.rawValue) }
                 }.disabled(!enabled)
                 Toggle("Show when a send finishes", isOn: $notify).disabled(!enabled)
             } footer: {
-                Text("Veylit looks only while the Drop tab is open or files are being dragged. Automatic uses your network first and Bluetooth only when a PC can't be reached over it. Android phones always use your network.")
+                Text("Veylit looks only while the Drop tab is open or files are being dragged. Automatic uses your network first and Bluetooth only when a PC can't be reached over it.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             DropSetupSection()
@@ -662,7 +668,7 @@ struct DropPane: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Label("Nearby sharing and Quick Share are end-to-end encrypted. Files go straight to the other device; nothing is uploaded anywhere.", systemImage: "lock.fill")
                     Label("Veylit makes a fresh device certificate each launch, so PCs can't track this Mac. It remembers each PC's ID to notice if it changes.", systemImage: "person.badge.shield.checkmark")
-                    Label("Each code for a phone works for one send. When a phone asks before accepting, check that its PIN matches the one here.", systemImage: "qrcode")
+                    if android { Label("Each phone code works for one send. Check that its PIN matches the one here.", systemImage: "qrcode") }
                     Label("Download links work only on your network, expire on their own and serve just the files you chose. They aren't encrypted on the network.", systemImage: "link")
                     Label("No analytics. History stays on this Mac.", systemImage: "hand.raised.fill")
                 }

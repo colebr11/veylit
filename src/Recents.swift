@@ -11,7 +11,7 @@ import Observation
 import SwiftUI
 
 extension P {
-    static var undo: Bool { bool("undoHistory", true) }
+    static var undo: Bool { bool("undoHistory", false) }
     /// How long copies and recent actions are kept: 24 hours, or 7 days.
     static var historyHours: Double { double("historyHours", 24) }
     static var historyCutoff: Date { Date().addingTimeInterval(-historyHours * 3600) }
@@ -138,6 +138,7 @@ final class RecentsModel {
     /// Newest first.
     private(set) var actions: [RecentAction] = []
 
+    @ObservationIgnored private var appObservers: [NSObjectProtocol] = []
     @ObservationIgnored private var stream: FSEventStreamRef?
     @ObservationIgnored private var regular: Set<String> = []
     @ObservationIgnored private var shuttingDown = false
@@ -148,20 +149,32 @@ final class RecentsModel {
     /// ⌃⌥Z pressed again before the last one finished.
     @ObservationIgnored private var again = 0
 
-    private static var file: URL { ClipboardModel.folder.appendingPathComponent("recent.json") }
+    private static var file: URL {
+        let folder = P.support("Clipboard")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder.appendingPathComponent("recent.json")
+    }
 
     func start() {
         if let d = try? Data(contentsOf: Self.file), let list = try? JSONDecoder().decode([RecentAction].self, from: d) { actions = list }
         prune()
-        watchApps()
         sync()
-        let t = Timer(timeInterval: 900, repeats: true) { _ in MainActor.assumeIsolated { RecentsModel.shared.prune(); ClipboardModel.shared.prune() } }
+        let t = Timer(timeInterval: 900, repeats: true) { _ in MainActor.assumeIsolated { RecentsModel.shared.prune() } }
         t.tolerance = 120
         RunLoop.main.add(t, forMode: .common)
     }
 
-    /// Starts or stops watching files to match the setting.
-    func sync() { P.undo ? watchFiles() : stopWatching() }
+    func sync() {
+        if P.undo {
+            if appObservers.isEmpty { watchApps() }
+            watchFiles()
+        } else {
+            appObservers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
+            appObservers.removeAll()
+            regular.removeAll()
+            stopWatching()
+        }
+    }
 
     func prune() {
         let kept = actions.filter { $0.date > P.historyCutoff }.prefix(200)
@@ -179,10 +192,10 @@ final class RecentsModel {
         let ws = NSWorkspace.shared.notificationCenter
         for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular { if let id = app.bundleIdentifier { regular.insert(id) } }
         func on(_ name: Notification.Name, _ block: @escaping @MainActor (NSRunningApplication?) -> Void) {
-            ws.addObserver(forName: name, object: nil, queue: .main) { n in
+            appObservers.append(ws.addObserver(forName: name, object: nil, queue: .main) { n in
                 let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
                 MainActor.assumeIsolated { block(app) }
-            }
+            })
         }
         on(NSWorkspace.didActivateApplicationNotification) { app in
             guard let app, let id = app.bundleIdentifier, app.activationPolicy == .regular else { return }
@@ -288,6 +301,7 @@ final class RecentsModel {
     // MARK: undo
 
     func undoLast() {
+        guard P.undo else { return }
         guard !busy else { again += 1; return }
         guard let a = actions.first else {
             LiveCenter.shared.post(title: "Nothing to undo", detail: P.undo ? "Quit an app or move a file in Finder, and it'll wait here." : "Turn on Undo in Veylit Settings, under Recent.", kind: "undo", notify: false)

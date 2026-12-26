@@ -220,11 +220,11 @@ enum TodayLayout {
         var h: CGFloat = 0
         let activities = min(2, live.activities.count)
         h += CGFloat(activities) * 60
-        h += cal.title != nil ? 68 : 46
-        h += 46                                    // alarm row
+        if P.showCalendar { h += cal.title != nil ? 68 : 46 }
+        if P.alarms { h += 46 }
         if !live.notices.isEmpty { h += 30 }       // latest alert line
-        let rows = activities + 2 + (live.notices.isEmpty ? 0 : 1)
-        return min(300, h + CGFloat(max(0, rows - 1)) * Space.s)
+        let rows = activities + (P.showCalendar ? 1 : 0) + (P.alarms ? 1 : 0) + (live.notices.isEmpty ? 0 : 1)
+        return min(300, max(46, h + CGFloat(max(0, rows - 1)) * Space.s))
     }
 }
 
@@ -235,8 +235,11 @@ struct TodayCard: View {
             ForEach(live.activities.prefix(2)) { a in
                 Well(vertical: 6) { ActivityRow(activity: a) }.frame(height: 60)
             }
-            MeetingRow()
-            AlarmRow()
+            if P.showCalendar { MeetingRow() }
+            if P.alarms { AlarmRow() }
+            if live.activities.isEmpty && !P.showCalendar && !P.alarms && live.notices.isEmpty {
+                Text("No recent alerts").foregroundStyle(.secondary).frame(height: 46)
+            }
             if let latest = live.notices.first {
                 HStack(spacing: 8) {
                     Image(systemName: latest.symbol).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(latest.tint).frame(width: 16)

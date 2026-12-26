@@ -142,7 +142,8 @@ private struct AccessibilityRow: View {
 private struct GeneralPane: View {
     @AppStorage("preferredDisplay") private var display = "automatic"
     @AppStorage("alwaysVisible") private var alwaysVisible = false
-    @AppStorage("haptics") private var haptics = true
+    @AppStorage("clearShelf") private var clearShelf = true
+    @AppStorage("haptics") private var haptics = false
     @State private var launch = SMAppService.mainApp.status == .enabled
     var body: some View {
         Form {
@@ -172,10 +173,11 @@ private struct GeneralPane: View {
                 Toggle("Stay visible over full-screen apps", isOn: $alwaysVisible)
                     .onChange(of: alwaysVisible) { _, _ in IslandController.shared?.scheduleFullscreenCheck() }
             }
+            Section("Shelf") { Toggle("Clear the shelf after an hour", isOn: $clearShelf) }
             Section("Keyboard") {
                 LabeledContent("Open or close the island") { Text("⌃⌥Space").monospaced() }
                 LabeledContent("Clipboard history") { Text("⌃⌥V").monospaced() }
-                LabeledContent("Undo the last thing you closed or moved") { Text("⌃⌥Z").monospaced() }
+                if P.undo { LabeledContent("Undo the last thing you closed or moved") { Text("⌃⌥Z").monospaced() } }
                 LabeledContent("Floating note") { Text("⌃⌥N").monospaced() }
                 LabeledContent("Privacy mode") { Text("⌃⌥P").monospaced() }
             }
@@ -189,15 +191,15 @@ private struct GeneralPane: View {
 private struct IslandPane: View {
     @AppStorage("hoverExpand") private var hover = true
     @AppStorage("idleClock") private var clock = false
-    @AppStorage("trackPeek") private var peek = true
-    @AppStorage("gestures") private var gestures = true
+    @AppStorage("trackPeek") private var peek = false
+    @AppStorage("gestures") private var gestures = false
     @AppStorage("livingLight") private var light = true
     @AppStorage("livingLightPower") private var lightPower = true
     @AppStorage("livingLightWake") private var lightWake = true
     @AppStorage("livingLightMoments") private var lightMoments = true
-    @AppStorage("idleMeeting") private var meeting = true
+    @AppStorage("idleMeeting") private var meeting = false
     @AppStorage("tips") private var tips = true
-    @AppStorage("spacesTab") private var spaces = false
+    @AppStorage("spacesTab") private var spaces = true
     @AppStorage("spacesDrag") private var spacesDrag = true
     @AppStorage("spacesPictures") private var spacesPictures = false
     @AppStorage("wakeStyle") private var wakeStyle = WakeStyle.silk.rawValue
@@ -228,7 +230,7 @@ private struct IslandPane: View {
                 Toggle("Open when the pointer rests on it", isOn: $hover)
                 Toggle("Peek when a new song starts", isOn: $peek)
                 Toggle("Two-finger swipes (skip songs, open, close)", isOn: $gestures)
-                Toggle("Show the next meeting when it's within half an hour", isOn: $meeting)
+                Toggle("Show the next meeting when it's within half an hour", isOn: $meeting).disabled(!P.showCalendar)
                 Toggle("Show a tip now and then", isOn: $tips)
             }
             Section("Desktops") {
@@ -327,16 +329,20 @@ private struct StyleOption: View {
 // MARK: Now Playing
 
 private struct MediaPane: View {
-    @AppStorage("hudVolume") private var volume = true
-    @AppStorage("hudBrightness") private var brightness = true
-    @AppStorage("hudBattery") private var battery = true
+    @AppStorage("secondPlayer") private var secondPlayer = false
+    @AppStorage("hudVolume") private var volume = false
+    @AppStorage("hudBrightness") private var brightness = false
+    @AppStorage("hudBattery") private var battery = false
     var body: some View {
         Form {
             Section { PaneHeader(pane: .media, detail: "Works with Music, Spotify, Podcasts, browsers and most players. The island shows which app is playing.") }
             Section("Show in the island") {
+                Toggle("Show a second player", isOn: $secondPlayer)
+                    .onChange(of: secondPlayer) { _, _ in SecondPlayer.shared.start() }
                 Toggle("Volume", isOn: $volume)
                 Toggle("Display brightness", isOn: $brightness)
-                Toggle("Charging", isOn: $battery)
+                    .onChange(of: brightness) { _, _ in SystemMonitor.shared.syncBrightness() }
+                Toggle("Mac battery and charging", isOn: $battery)
                 Text("These appear alongside macOS's own indicators; Veylit doesn't replace them.").font(.caption).foregroundStyle(.secondary)
             }
             Section("Connection") {
@@ -351,33 +357,36 @@ private struct MediaPane: View {
 // MARK: Today & Alerts
 
 private struct TodayPane: View {
-    @AppStorage("showCalendar") private var calendar = true
+    @AppStorage("alarms") private var alarms = false
+    @AppStorage("showCalendar") private var calendar = false
     @AppStorage("mirrorBanners") private var mirror = false
     @AppStorage("allowLocalAlerts") private var local = false
-    @AppStorage("iphoneActivities") private var iphone = true
-    @AppStorage("clearShelf") private var clearShelf = true
+    @AppStorage("iphoneActivities") private var iphone = false
     var body: some View {
         let cal = CalendarModel.shared, live = LiveCenter.shared
         Form {
-            Section { PaneHeader(pane: .today, detail: "Your next meeting with a one-click Join, alarms, iPhone Live Activities, and alerts that matter.") }
+            Section { PaneHeader(pane: .today, detail: "Enable a calendar, alarm or alert feature to show the Today tab.") }
             Section("Up Next") {
-                Toggle("Show my next meeting", isOn: $calendar).onChange(of: calendar) { _, _ in CalendarEngine.shared.refresh() }
-                LabeledContent("Calendar") { Text(cal.status).foregroundStyle(.secondary).lineLimit(2) }
-                if !cal.connected {
-                    Button(cal.denied ? "Open Privacy Settings…" : "Connect Calendar…") {
-                        if cal.denied, let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars") { NSWorkspace.shared.open(url) }
-                        else { CalendarEngine.shared.connect() }
+                Toggle("Show my next meeting", isOn: $calendar).onChange(of: calendar) { _, _ in CalendarEngine.shared.start() }
+                if calendar {
+                    LabeledContent("Calendar") { Text(cal.status).foregroundStyle(.secondary).lineLimit(2) }
+                    if !cal.connected {
+                        Button(cal.denied ? "Open Privacy Settings…" : "Connect Calendar…") {
+                            if cal.denied, let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars") { NSWorkspace.shared.open(url) }
+                            else { CalendarEngine.shared.connect() }
+                        }
                     }
-                }
-                LabeledContent {
-                    Button("Add Account…") { CalendarEngine.addAccount() }
-                } label: {
-                    Text("Use Google Calendar")
-                    Text("Choose Google, sign in, and leave Calendars on. Your meetings show up here by themselves.").font(.caption).foregroundStyle(.secondary)
+                    LabeledContent {
+                        Button("Add Account…") { CalendarEngine.addAccount() }
+                    } label: {
+                        Text("Use Google Calendar")
+                        Text("Choose Google, sign in, and leave Calendars on. Your meetings show up here by themselves.").font(.caption).foregroundStyle(.secondary)
+                    }
                 }
             }
             Section {
                 Toggle("Show iPhone Live Activities", isOn: $iphone)
+                    .onChange(of: iphone) { _, _ in IPhoneActivityBridge.shared.start() }
                 AccessibilityRow(reason: "Lets Veylit read the Live Activities macOS shows in the menu bar.")
             } header: {
                 Text("iPhone Live Activities")
@@ -386,37 +395,49 @@ private struct TodayPane: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Alerts") {
+                Toggle("Enable alarms", isOn: $alarms)
+                    .onChange(of: alarms) { _, _ in live.syncAlarms() }
                 LabeledContent("macOS notifications") { Text(live.permission).foregroundStyle(.secondary).lineLimit(2) }
                 Button("Turn On Notifications…") { live.enableNotifications() }
                 Toggle("Show other apps' banners in the island", isOn: $mirror)
+                    .onChange(of: mirror) { _, _ in live.syncBanners() }
                 if mirror { Text(live.bridgeStatus).font(.caption).foregroundStyle(.secondary) }
                 Toggle("Allow Shortcuts to post alerts and activities", isOn: $local)
+                    .onChange(of: local) { _, on in
+                        if !on { live.activities.removeAll { $0.source == .shortcut } }
+                    }
                 if local {
                     Text("veylit://notify?title=…&body=…   ·   veylit://activity?id=…&title=…&detail=…&progress=0.5").font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
                 }
                 HStack {
                     Button("Show a sample alert") { live.post(title: "Your export is ready", detail: "A sample alert from Veylit", kind: "preview", notify: false) }
-                    Button("Ring an alarm in 10 seconds") { live.setAlarm(Date().addingTimeInterval(10)) }.disabled(live.alarmDate != nil || live.alarmRinging)
+                    if alarms {
+                        Button("Ring an alarm in 10 seconds") { live.setAlarm(Date().addingTimeInterval(10)) }.disabled(live.alarmDate != nil || live.alarmRinging)
+                    }
                 }
-            }
-            Section("Shelf") {
-                Toggle("Clear the shelf after an hour", isOn: $clearShelf)
             }
         }
         .formStyle(.grouped)
+        .onChange(of: P.today) { _, on in
+            if !on, IslandModel.shared.tab == .today { IslandModel.shared.select(.media) }
+        }
     }
 }
 
 // MARK: Devices
 
 private struct DevicesPane: View {
-    @AppStorage("bluetoothCards") private var enabled = true
+    @AppStorage("bluetoothCards") private var enabled = false
+    @AppStorage("airPodsBattery") private var airPods = true
     var body: some View {
         let model = DevicesModel.shared
         Form {
-            Section { PaneHeader(pane: .devices, detail: "When AirPods or other Bluetooth devices connect, the island shows them with their battery. Click the battery in the island for all your devices.") }
+            Section { PaneHeader(pane: .devices, detail: "Choose which devices to show. AirPods battery readings require Bluetooth access.") }
             Section {
-                Toggle("Show devices when they connect", isOn: $enabled).onChange(of: enabled) { _, v in if v { BluetoothEngine.shared.start() } }
+                Toggle("Show AirPods battery", isOn: $airPods)
+                    .onChange(of: airPods) { _, _ in BluetoothEngine.shared.start() }
+                Toggle("Show other Bluetooth devices and connection controls", isOn: $enabled)
+                    .onChange(of: enabled) { _, _ in BluetoothEngine.shared.start() }
             }
             Section("Connected") {
                 if model.connected.isEmpty { Text("Nothing connected right now.").foregroundStyle(.secondary) }
@@ -437,35 +458,40 @@ private struct DevicesPane: View {
 private struct ClipboardPane: View {
     @AppStorage("clipboardHistory") private var enabled = true
     @AppStorage("clipWords") private var words = true
-    @AppStorage("clipLinkPreviews") private var previews = true
-    @AppStorage("undoHistory") private var undo = true
+    @AppStorage("undoHistory") private var undo = false
     @AppStorage("historyHours") private var hours = 24.0
     var body: some View {
         Form {
-            Section { PaneHeader(pane: .clipboard, detail: "What you copied, closed and moved, ready to bring back. ⌃⌥V opens your copies. The Undo tab in the island has the rest.") }
+            Section { PaneHeader(pane: .clipboard, detail: "⌃⌥V opens your copies. Quit Veylit to clear clipboard history, including pins.") }
             Section {
                 Toggle("Keep clipboard history", isOn: $enabled)
+                    .onChange(of: enabled) { _, on in
+                        if !on, IslandModel.shared.tab == .clipboard { IslandModel.shared.select(.media) }
+                    }
                 Toggle("Find words inside copied images", isOn: $words).disabled(!enabled)
-                Toggle("Preview copied links", isOn: $previews).disabled(!enabled)
                 Button("Open Clipboard History (⌃⌥V)") { ClipboardController.shared.show() }
                 AccessibilityRow(reason: "Lets Veylit paste for you. Without it, clips are copied and you press ⌘V.")
             } header: { Text("Copies") } footer: {
-                Text("When you select a copied link, Veylit visits it to show the page or play a few quiet seconds of the video. It never signs in, keeps no cookies, and waits for your click on links that look private.")
+                Text("Copies stay in memory while Veylit runs. Click Show Preview to visit a copied link.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {
-                Toggle("Remember what I close and move", isOn: $undo).onChange(of: undo) { _, _ in RecentsModel.shared.sync() }
+                Toggle("Remember what I close and move", isOn: $undo).onChange(of: undo) { _, on in
+                    RecentsModel.shared.sync()
+                    if !on, IslandModel.shared.tab == .recent { IslandModel.shared.select(.media) }
+                    AppDelegate.shared?.setupStatusItem()
+                }
             } header: { Text("Undo") } footer: {
                 Text("⌃⌥Z reopens the last app you quit, or puts back the last file you moved, renamed or trashed in Finder. It works for your Desktop, Documents, Downloads, Pictures, Music, Movies and iCloud Drive.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {
-                Picker("Keep for", selection: $hours) { Text("24 hours").tag(24.0); Text("7 days").tag(168.0) }
-                    .onChange(of: hours) { _, _ in RecentsModel.shared.prune(); ClipboardModel.shared.prune() }
+                Picker("Keep Undo history for", selection: $hours) { Text("24 hours").tag(24.0); Text("7 days").tag(168.0) }
+                    .onChange(of: hours) { _, _ in RecentsModel.shared.prune() }
                 LabeledContent("Saved now") { Text("\(ClipboardModel.shared.items.count) copies, \(RecentsModel.shared.actions.count) to undo").foregroundStyle(.secondary) }
                 Button("Clear Everything (Keep Pinned)", role: .destructive) { ClipboardModel.shared.clear(keepPinned: true); RecentsModel.shared.clear() }
             } header: { Text("Your history") } footer: {
-                Text("Stored only on this Mac. Undo keeps names and places, never what's inside a file. Passwords from 1Password, Bitwarden, Passwords and anything marked private are never saved, and nothing is recorded while Privacy is on. Pinned copies stay until you delete them.")
+                Text("Undo stores names and paths on this Mac. Privacy mode pauses both histories. Veylit skips copies marked private and copies from known password managers.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -503,7 +529,7 @@ private struct NotesPane: View {
 
 private struct PrivacyPane: View {
     @AppStorage("autoPrivacyShare") private var share = true
-    @AppStorage("autoPrivacyMirror") private var mirror = true
+    @AppStorage("autoPrivacyMirror") private var mirror = false
     @AppStorage("autoPrivacyCamera") private var camera = false
     var body: some View {
         Form {
@@ -548,8 +574,8 @@ private struct LockToggle: View {
 // MARK: Lock Screen
 
 private struct LockPane: View {
-    @AppStorage("lockCards") private var enabled = true
-    @AppStorage("lockTitles") private var titles = true
+    @AppStorage("lockCards") private var enabled = false
+    @AppStorage("lockTitles") private var titles = false
     var body: some View {
         Form {
             Section { PaneHeader(pane: .lockScreen, detail: "See what's playing and control it without unlocking. When nothing is playing, you'll see your focus timer or alarm.") }
@@ -570,11 +596,7 @@ private struct LockPane: View {
 // MARK: About
 
 private struct AboutPane: View {
-    @AppStorage("updateAutoCheck") private var autoCheck = true
-    @AppStorage("updateAutoDownload") private var autoDownload = true
-    @AppStorage("shareAnonymousStats") private var shareStats = true
     var body: some View {
-        let u = Updater.shared
         VStack(spacing: 10) {
             Spacer()
             Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 112, height: 112)
@@ -584,14 +606,8 @@ private struct AboutPane: View {
             Text("A Dynamic Island for your Mac. Local, private and open source.")
                 .font(.system(size: 13)).foregroundStyle(.secondary).padding(.top, 4)
             UpdateBox().padding(.top, 10)
-            HStack(spacing: 16) {
-                Toggle("Check for updates automatically", isOn: $autoCheck)
-                Toggle("Download and install them", isOn: $autoDownload).disabled(!autoCheck)
-            }
-            .toggleStyle(.checkbox).font(.system(size: 12)).padding(.top, 2)
-            Toggle("Count this Mac anonymously", isOn: $shareStats)
-                .toggleStyle(.checkbox).font(.system(size: 12))
-                .help("Once a day Veylit sends a random ID, its version, the macOS version and the chip type, so we know how many Macs use it. Nothing about you or what you do.")
+            Text("Installing an official release replaces this build and its customizations.")
+                .font(.system(size: 12)).foregroundStyle(.secondary)
             HStack(spacing: 10) {
                 Link("Source on GitHub", destination: URL(string: "https://github.com/code-savan/veylit")!)
                 Text("·").foregroundStyle(.tertiary)
@@ -603,10 +619,9 @@ private struct AboutPane: View {
             }
             .font(.system(size: 11)).padding(.top, 8)
             Spacer()
-            Text("MIT licensed. No accounts, no ads, nothing about you leaves this Mac. Update checks ask GitHub once a day; the anonymous count sends a random ID and version numbers.")
+            Text("MIT licensed. Update checks contact GitHub when you request them.")
                 .multilineTextAlignment(.center).frame(maxWidth: 520)
                 .font(.system(size: 11)).foregroundStyle(.tertiary).padding(.bottom, 16)
-            let _ = u.state
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -632,13 +647,13 @@ private struct UpdateBox: View {
             case .upToDate:
                 Image(systemName: "checkmark.circle").foregroundStyle(.secondary)
                 Text("Veylit is up to date.").foregroundStyle(.secondary)
-                Button("Check Again") { u.check(userInitiated: true) }
+                Button("Check Again") { u.check() }
             case .failed(let m):
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                 Text(m).foregroundStyle(.secondary).lineLimit(2)
-                Button("Try Again") { u.check(userInitiated: true) }
+                Button("Try Again") { u.check() }
             case .idle:
-                Button("Check for Updates") { u.check(userInitiated: true) }
+                Button("Check for Updates") { u.check() }
                 if let d = u.lastChecked { Text("Last checked \(d.formatted(.relative(presentation: .named)))").foregroundStyle(.tertiary) }
             }
         }

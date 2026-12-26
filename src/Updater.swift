@@ -1,12 +1,12 @@
 // Veylit's built-in updater. No frameworks, no Apple account needed.
 //
-//  1. Once a day (and on demand) it asks GitHub for the latest release.
-//  2. If it's newer, it downloads Veylit.dmg and Veylit.dmg.sig.
+//  1. Check GitHub for the latest release when requested.
+//  2. Download Veylit.dmg and Veylit.dmg.sig only after the user chooses Download.
 //  3. It checks the DMG against an Ed25519 signature made with the project's
 //     private update key (scripts/sign_update.swift). Only builds signed with
 //     that key are installed; anything else is refused.
 //  4. It mounts the DMG, checks the app inside (bundle id, newer version,
-//     intact code signature), then swaps it in when Veylit quits and relaunches.
+//     intact code signature), then waits for the user to choose Restart to Update.
 //
 // The update check sends nothing about you: it's a plain request to GitHub's
 // public API.
@@ -32,34 +32,15 @@ final class Updater {
     var notes = ""
     var lastChecked: Date? = UserDefaults.standard.object(forKey: "updateLastChecked") as? Date
     @ObservationIgnored private var staged: URL?
-    @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var release: Release?
 
     struct Release { let version: String; let dmg: URL; let sig: URL; let notes: String; let page: URL? }
 
     static var currentVersion: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0" }
-    static var autoCheck: Bool { P.bool("updateAutoCheck", true) }
-    static var autoInstall: Bool { P.bool("updateAutoDownload", true) }
-
-    // MARK: schedule
-
-    func start() {
-        let t = Timer(timeInterval: 3600, repeats: true) { _ in MainActor.assumeIsolated { Updater.shared.checkIfDue() } }
-        t.tolerance = 300
-        RunLoop.main.add(t, forMode: .common)
-        timer = t
-        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { self.checkIfDue() }
-    }
-
-    private func checkIfDue() {
-        guard Updater.autoCheck else { return }
-        if let last = lastChecked, Date().timeIntervalSince(last) < 20 * 3600 { return }
-        check(userInitiated: false)
-    }
 
     // MARK: check
 
-    func check(userInitiated: Bool) {
+    func check() {
         if case .checking = state { return }
         if case .downloading = state { return }
         if case .ready = state { return }
@@ -70,15 +51,14 @@ final class Updater {
                 lastChecked = Date()
                 UserDefaults.standard.set(lastChecked, forKey: "updateLastChecked")
                 guard let r, Updater.isNewer(r.version, than: Updater.currentVersion) else {
-                    state = userInitiated ? .upToDate : .idle
+                    state = .upToDate
                     return
                 }
                 release = r
                 notes = r.notes
                 state = .available(r.version)
-                if Updater.autoInstall || userInitiated { download() }
             } catch {
-                state = userInitiated ? .failed(error.localizedDescription) : .idle
+                state = .failed(error.localizedDescription)
             }
         }
     }
@@ -117,7 +97,7 @@ final class Updater {
     // MARK: download and verify
 
     func download() {
-        guard let r = release else { return }
+        guard case .available = state, let r = release else { return }
         state = .downloading(0)
         Task {
             do {
@@ -132,7 +112,7 @@ final class Updater {
                 let app = try await Updater.extract(dmgURL, into: dir, expecting: r.version)
                 staged = app
                 state = .ready(r.version)
-                LiveCenter.shared.post(title: "Veylit \(r.version) is ready", detail: "It installs the next time Veylit restarts.", kind: "download", notify: false)
+                LiveCenter.shared.post(title: "Veylit \(r.version) is ready", detail: "Choose Restart to Update in Settings › About to install it.", kind: "download", notify: false)
             } catch {
                 state = .failed(error.localizedDescription)
             }
@@ -216,9 +196,9 @@ final class Updater {
 
     @ObservationIgnored private var installing = false
 
-    /// Swaps the staged app in after Veylit quits, then (optionally) opens it.
-    func installAndRelaunch(relaunch: Bool = true) {
-        guard let staged, !installing else { return }
+    /// Replace the app only after an explicit request to restart and update.
+    func installAndRelaunch() {
+        guard case .ready = state, let staged, !installing else { return }
         let dest = Bundle.main.bundleURL
         guard FileManager.default.isWritableFile(atPath: dest.deletingLastPathComponent().path) else {
             // Can't write next to the app (e.g. installed by another user): open the DMG instead.
@@ -237,7 +217,7 @@ final class Updater {
         else
           /bin/rm -rf "$DEST"; /bin/mv "$DEST.old" "$DEST"
         fi
-        [ "$3" = "relaunch" ] && /usr/bin/open "$DEST"
+        /usr/bin/open "$DEST"
         exit 0
         """
         let scriptURL = staged.deletingLastPathComponent().appendingPathComponent("install.sh")
@@ -245,23 +225,14 @@ final class Updater {
             try script.write(to: scriptURL, atomically: true, encoding: .utf8)
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/bin/sh")
-            p.arguments = [scriptURL.path, dest.path, staged.path, relaunch ? "relaunch" : "quit"]
+            p.arguments = [scriptURL.path, dest.path, staged.path]
             try p.run()
             installing = true
-            if relaunch { NSApp.terminate(nil) }
+            NSApp.terminate(nil)
         } catch {
             NSLog("Veylit updater: couldn't start installer: \(error)")
             state = .failed("Couldn't start the installer.")
         }
-    }
-
-    /// If an update is staged when Veylit quits, swap it in (no relaunch).
-    func installOnQuitIfReady() {
-        if let path = UserDefaults.standard.string(forKey: "updateDebugLog") {
-            try? "quit state=\(state) staged=\(staged?.path ?? "none") auto=\(Updater.autoInstall) installing=\(installing)\n".write(toFile: path, atomically: true, encoding: .utf8)
-        }
-        guard case .ready = state, staged != nil, Updater.autoInstall, !installing else { return }
-        installAndRelaunch(relaunch: false)
     }
 }
 

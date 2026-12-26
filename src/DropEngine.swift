@@ -68,10 +68,11 @@ enum DropPreference: String, CaseIterable, Identifiable {
 
 extension P {
     static var drop: Bool { bool("dropEnabled", true) }
+    static var dropAndroid: Bool { bool("dropAndroid", false) }
     static var dropAutoDiscover: Bool { bool("dropAutoDiscover", true) }
     static var dropPreference: DropPreference { DropPreference(rawValue: defaults.string(forKey: "dropPreference") ?? "") ?? .automatic }
-    static var dropBluetoothPush: Bool { bool("dropBluetoothPush", true) }
-    static var dropLink: Bool { bool("dropLink", true) }
+    static var dropBluetoothPush: Bool { bool("dropBluetoothPush", false) }
+    static var dropLink: Bool { bool("dropLink", false) }
     /// The test copy shows how fast the PC asks for data, and can try sending ahead.
     static let testCopy = Bundle.main.bundleIdentifier?.hasSuffix(".test") == true
     /// Where Veylit keeps its own files. A test copy gets a folder of its own, so it never touches real notes or clipboard history.
@@ -85,7 +86,7 @@ extension P {
     static var dropSendAhead: Bool { testCopy && bool("dropSendAhead", false) }
     static var dropLinkMinutes: Double { double("dropLinkMinutes", 15) }
     static var dropNotify: Bool { bool("dropNotify", true) }
-    static var dropKeepHistory: Bool { bool("dropKeepHistory", true) }
+    static var dropKeepHistory: Bool { bool("dropKeepHistory", false) }
 }
 
 extension Ink {
@@ -345,7 +346,7 @@ final class DropModel {
         discovering = true
         searchStarted()
         lan.start()
-        phones.start()
+        if P.dropAndroid { phones.start() }
         beacons.start()
         refreshPaired()
         sweep?.invalidate()
@@ -381,7 +382,8 @@ final class DropModel {
     func rescan() {
         lan.stop(); phones.stop(); beacons.stop()
         searchStarted()
-        lan.start(); phones.start(); beacons.start(); refreshPaired()
+        lan.start(); beacons.start(); refreshPaired()
+        if P.dropAndroid { phones.start() }
     }
 
     private func found(lan f: CDPLANDiscovery.Found) {
@@ -407,7 +409,19 @@ final class DropModel {
 
     /// Everything offering Quick Share right now. Phones say when they leave,
     /// so there is nothing to expire.
+    func syncAndroid() {
+        if P.dropAndroid {
+            if discovering { phones.start() }
+        } else {
+            closeInvite()
+            phones.stop()
+            phonesInSight = []
+            devices.removeAll { $0.isPhone }
+        }
+    }
+
     private func found(phones found: [QuickShareDiscovery.Found]) {
+        guard P.dropAndroid else { return }
         phonesInSight = found
         let invite = phoneInvite?.invite
         let found = silentPhones.filter(found) { invite?.match($0) != nil }
@@ -444,7 +458,11 @@ final class DropModel {
     }
 
     private func refreshPaired() {
-        guard P.dropBluetoothPush else { devices = devices.compactMap { var d = $0; d.pairedAddress = nil; return d.nearbyMethods.isEmpty ? nil : d }; return }
+        guard P.dropBluetoothPush else {
+            devices.removeAll { $0.nearbyMethods.isEmpty }
+            for i in devices.indices { devices[i].pairedAddress = nil }
+            return
+        }
         for p in DropBluetoothDevices.pairedComputers() {
             if let i = devices.firstIndex(where: { !$0.isPhone && ($0.pairedAddress == p.address || $0.beaconAddress == p.address || $0.name.caseInsensitiveCompare(p.name) == .orderedSame) }) {
                 devices[i].pairedAddress = p.address
@@ -491,18 +509,21 @@ final class DropModel {
     func isRemembered(_ d: DropDevice) -> Bool { remembered.contains { $0.id == d.memoryKey } }
 
     /// Remembered devices that aren't around right now.
-    var absentRemembered: [RememberedDevice] { remembered.filter { r in !devices.contains { $0.memoryKey == r.id } }.sorted { $0.lastUsed > $1.lastUsed } }
+    var absentRemembered: [RememberedDevice] { remembered.filter { r in (P.dropAndroid || !r.isPhone) && !devices.contains { $0.memoryKey == r.id } }.sorted { $0.lastUsed > $1.lastUsed } }
 
     // MARK: sending
 
     /// The order to try for a device, honouring the person's preference.
     func plan(for d: DropDevice, forced: DropMethod?) -> [DropMethod] {
+        guard !d.isPhone || P.dropAndroid else { return [] }
+        guard forced != .bluetoothPush || P.dropBluetoothPush else { return [] }
         if let forced { return d.methods.contains(forced) ? [forced] : [] }
+        let canPush = P.dropBluetoothPush && d.pairedAddress != nil
         if d.isPhone { return P.dropPreference == .bluetooth ? [] : [.quickShare] }
         switch P.dropPreference {
-        case .automatic: return d.nearbyMethods.isEmpty ? (d.pairedAddress != nil ? [.bluetoothPush] : []) : d.nearbyMethods
+        case .automatic: return d.nearbyMethods.isEmpty ? (canPush ? [.bluetoothPush] : []) : d.nearbyMethods
         case .wifi: return d.lanAddress != nil ? [.wifi] : []
-        case .bluetooth: return d.beaconAddress != nil ? [.bluetooth] : (d.pairedAddress != nil ? [.bluetoothPush] : [])
+        case .bluetooth: return d.beaconAddress != nil ? [.bluetooth] : (canPush ? [.bluetoothPush] : [])
         }
     }
 
@@ -551,7 +572,7 @@ final class DropModel {
     /// Shows a code for a phone to scan. Scanning makes the phone visible to
     /// this Mac, and the staged files go over as soon as it appears.
     func invitePhone() {
-        guard P.drop, !staged.isEmpty, phoneInvite == nil else { return }
+        guard P.drop, P.dropAndroid, !staged.isEmpty, phoneInvite == nil else { return }
         let invite = QuickShareInvite()
         lastError = nil
         beginDiscovery()

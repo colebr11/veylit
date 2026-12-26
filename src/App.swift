@@ -43,8 +43,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         PrivacyGuard.shared.start(); WindowDrag.shared.sync(); Unlock.shared.watch()
         NSApp.servicesProvider = dropServices
         NSUpdateDynamicServices()
-        if env["VEYLIT_SKIP_UPDATES"] == nil { Updater.shared.start() }
-        if env["VEYLIT_SKIP_STATS"] == nil { Stats.shared.start() }
 
         // One gentle 1 Hz clock for timers and alarms. Views that show live
         // time use their own TimelineViews, so this never redraws the island.
@@ -78,11 +76,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { openSettings(); return true }
     func applicationWillTerminate(_ notification: Notification) {
-        Updater.shared.installOnQuitIfReady()
         MediaEngine.shared.stop(); Activities.shared.awake = false
     }
 
-    private func setupStatusItem() {
+    func setupStatusItem() {
+        if let statusItem {
+            NSStatusBar.system.removeStatusItem(statusItem)
+            hotKeys.start()
+        }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = item.button {
             let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { rect in
@@ -100,11 +101,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         func add(_ title: String, _ action: Selector, _ key: String = "") { let m = menu.addItem(withTitle: title, action: action, keyEquivalent: key); m.target = self }
         add("Show Island", #selector(showIsland))
         add("Clipboard History", #selector(showClipboard))
-        add("Undo Last Close or Move", #selector(undoLast))
+        if P.undo { add("Undo Last Close or Move", #selector(undoLast)) }
         add("Open a Note", #selector(quickNote))
         add("Start Focus (25 min)", #selector(startFocus))
         add("Privacy Mode", #selector(togglePrivacy))
-        for (i, shortcut) in ["⌃⌥Space", "⌃⌥V", "⌃⌥Z", "⌃⌥N", "", "⌃⌥P"].enumerated() where !shortcut.isEmpty {
+        let shortcuts = ["⌃⌥Space", "⌃⌥V"] + (P.undo ? ["⌃⌥Z"] : []) + ["⌃⌥N", "", "⌃⌥P"]
+        for (i, shortcut) in shortcuts.enumerated() where !shortcut.isEmpty {
             // Show the global shortcuts as hints beside each item.
             let attributed = NSMutableAttributedString(string: menu.items[i].title + "  ")
             attributed.append(NSAttributedString(string: shortcut, attributes: [.foregroundColor: NSColor.tertiaryLabelColor]))
@@ -122,8 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func openSettingsAction() { openSettings() }
     @objc private func checkForUpdates() {
-        if case .ready = Updater.shared.state { Updater.shared.installAndRelaunch(); return }
-        Updater.shared.check(userInitiated: true)
+        Updater.shared.check()
         openSettings(pane: .about)
     }
 
@@ -162,13 +163,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for url in urls where url.scheme == "veylit" {
             switch url.host {
             case "timer": Activities.shared.start(); island?.open(.focus)
-            case "alarm": island?.open(.today)
+            case "alarm": if P.alarms { island?.open(.today) }
             case "notify": LiveCenter.shared.receive(url)
             case "activity": LiveCenter.shared.receiveActivity(url)
             case "clipboard": ClipboardController.shared.show()
             case "shelf": island?.open(.shelf)
             case "note": NoteWindow.shared.show()
-            case "recent": island?.open(.recent)
+            case "recent": if P.undo { island?.open(.recent) }
             case "spaces": if P.spaces { island?.open(.spaces) }
             case "drop":
                 // veylit://drop?path=/Users/me/file.pdf&path=…  stages files and opens Drop.
@@ -217,7 +218,7 @@ final class HotKeys {
             case 2: NoteWindow.shared.toggle()
             case 3: PrivacyGuard.shared.manualToggle(); withAnimation(Motion.smooth) { Activities.shared.privacy.toggle() }
             case 4: ClipboardController.shared.toggle()
-            case 5: RecentsModel.shared.undoLast()
+            case 5: if P.undo { RecentsModel.shared.undoLast() }
             default: break
             }
         }
@@ -227,6 +228,9 @@ final class HotKeys {
     private static let modifiers = UInt32(controlKey | optionKey) | (P.testCopy ? UInt32(shiftKey | cmdKey) : 0)
 
     func start() {
+        keys.forEach { UnregisterEventHotKey($0) }
+        keys.removeAll()
+        if let handler { RemoveEventHandler(handler) }
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
             var id = EventHotKeyID()
@@ -235,6 +239,7 @@ final class HotKeys {
             return noErr
         }, 1, &spec, nil, &handler)
         for (id, key) in [(UInt32(1), UInt32(kVK_Space)), (2, UInt32(kVK_ANSI_N)), (3, UInt32(kVK_ANSI_P)), (4, UInt32(kVK_ANSI_V)), (5, UInt32(kVK_ANSI_Z))] {
+            if id == 5 && !P.undo { continue }
             var ref: EventHotKeyRef?
             if RegisterEventHotKey(key, Self.modifiers, EventHotKeyID(signature: 0x56594C54, id: id), GetApplicationEventTarget(), 0, &ref) == noErr, let ref { keys.append(ref) }
         }

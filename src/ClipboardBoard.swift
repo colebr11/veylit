@@ -5,6 +5,103 @@
 import AppKit
 import SwiftUI
 
+struct ClipboardCard: View {
+    static let height: CGFloat = 216
+    @AppStorage("touchIDClips") private var locked = false
+    @State private var query = ""
+    @State private var copied: UUID?
+    @FocusState private var searching: Bool
+
+    var body: some View {
+        if !P.clipboard {
+            EmptyCard(symbol: "doc.on.clipboard", title: "Clipboard history is off",
+                      detail: "Turn it on in Settings.", actionTitle: "Settings") {
+                AppDelegate.shared?.openSettings(pane: .clipboard)
+            }
+        } else if locked && !Unlock.fresh(Unlock.shared.lastYes) {
+            EmptyCard(symbol: "lock.fill", title: "Clipboard locked",
+                      detail: "Use Touch ID or your password to view your copies.", actionTitle: "Unlock") {
+                Unlock.shared.open(.clips) {}
+            }
+        } else {
+            history
+        }
+    }
+
+    private var history: some View {
+        let model = ClipboardModel.shared
+        let items = model.filtered(query: query)
+        return VStack(spacing: Space.s) {
+            HStack(spacing: Space.s) {
+                Image(systemName: "magnifyingglass").foregroundStyle(Ink.secondary)
+                TextField("Search clipboard", text: $query)
+                    .textFieldStyle(.plain).font(.system(size: 13)).focused($searching)
+                    .onChange(of: searching) { _, focused in
+                        if focused { IslandController.shared?.panel.makeKey() }
+                    }
+                if !query.isEmpty {
+                    Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
+                        .buttonStyle(IconButtonStyle(size: 22)).accessibilityLabel("Clear search")
+                }
+                Button("Full history") { ClipboardController.shared.show() }
+                    .buttonStyle(ChipButtonStyle())
+            }
+            .frame(height: 28)
+            if items.isEmpty {
+                EmptyCard(symbol: "doc.on.clipboard", title: query.isEmpty ? "Nothing copied yet" : "No matches",
+                          detail: query.isEmpty ? "Copy something with ⌘C to see it here." : "Try a different search.")
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: Space.xs) {
+                        ForEach(items) { item in
+                            HStack(spacing: Space.xs) {
+                                Button {
+                                    if model.copy(item) { copied = item.id }
+                                } label: {
+                                    HStack(spacing: Space.s) {
+                                        ClipThumbnail(item: item)
+                                        Text(ClipRow.label(item)).lineLimit(1).truncationMode(.middle)
+                                        Spacer(minLength: 0)
+                                        if copied == item.id {
+                                            Label("Copied", systemImage: "checkmark").foregroundStyle(Ink.focus)
+                                        }
+                                    }
+                                    .frame(maxWidth: .infinity, minHeight: 40)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(PressScaleStyle()).help("Copy to clipboard")
+                                Button { model.togglePin(item) } label: {
+                                    Image(systemName: item.pinned ? "pin.fill" : "pin")
+                                        .foregroundStyle(item.pinned ? Ink.alarm : Ink.secondary)
+                                }
+                                .buttonStyle(IconButtonStyle(size: 26))
+                                .accessibilityLabel(item.pinned ? "Unpin" : "Pin")
+                                Button { model.delete(item) } label: { Image(systemName: "trash") }
+                                    .buttonStyle(IconButtonStyle(size: 26)).accessibilityLabel("Delete")
+                            }
+                            .font(.system(size: 13)).padding(.horizontal, Space.s)
+                            .background(RoundedRectangle(cornerRadius: 10).fill(Ink.fill))
+                        }
+                    }
+                }
+                .id(query)
+            }
+            if model.deleted != nil {
+                Button("Undo deletion") { model.undoDelete() }.buttonStyle(ChipButtonStyle())
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task(id: copied) {
+            guard copied != nil else { return }
+            try? await Task.sleep(for: .seconds(1))
+            if !Task.isCancelled { copied = nil }
+        }
+        .onDisappear {
+            if !model.visible { model.forgetDeleted() }
+        }
+    }
+}
+
 struct ClipboardTray: View {
     static let size = CGSize(width: 780, height: 500)
     @FocusState private var searchFocused: Bool
@@ -223,7 +320,7 @@ struct ClipRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            thumbnail
+            ClipThumbnail(item: item)
             VStack(alignment: .leading, spacing: 2) {
                 Text(Self.label(item)).font(.system(size: 13.5)).lineLimit(1).truncationMode(item.kind == .file ? .middle : .tail)
                 HStack(spacing: 4) {
@@ -253,8 +350,11 @@ struct ClipRow: View {
         .accessibilityHint("Copies it")
         .accessibilityAction { ClipboardController.shared.copyOnly(item) }
     }
+}
 
-    private var thumbnail: some View {
+private struct ClipThumbnail: View {
+    let item: ClipItem
+    var body: some View {
         let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         return Group {
             switch item.kind {

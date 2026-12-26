@@ -1,22 +1,29 @@
-# Getting started with Veylit
+# Getting started with Veylit Island
 
-1. Drag **Veylit** into **Applications** and open it.
-   This build isn't notarised yet. If macOS stops it, open **System Settings → Privacy & Security**
-   and choose **Open Anyway** for Veylit.
-2. Look at the top of your screen. That black shape is the island.
+Open the locally built `Veylit.app`. Veylit runs in the menu bar. Rest the pointer over the notch to expand the island, click to keep it open and press **Esc** to close it. **Control–Option–Space** toggles the island.
 
-**Try these**
-- Play a song in Music, Spotify or your browser. The app's icon and a waveform appear in the island.
-- Rest the pointer on the island to open it. Click it to keep it open. Press Esc to close.
-- Two-finger swipe left or right on the island to skip songs.
-- Drag a file onto the island to put it on the Shelf.
-- Press ⌃⌥V for everything you copied today, ⌃⌥N for a floating note, ⌃⌥Z to undo closing or moving something.
-- Click the **?** in the island to see every shortcut and gesture.
-- Lock your Mac (⌃⌘Q) while music plays to see the lock-screen player.
+## Music and focus
 
-**Optional permissions**
-- **Calendar**, for Up Next and one-click Join (Settings → Activities).
-- **Notifications**, so alarms can sound when Veylit is in the background (Settings → Alerts).
-- **Accessibility**, only if you turn on "Show other apps' banners" (Settings → Alerts).
+Start a focus session in **Focus**, then play a song in Spotify or Music. The collapsed island shows the artwork and waveform during playback. Open **Focus** to check the remaining time. Pause the music to see the countdown in the notch again.
 
-To uninstall, quit Veylit from its menu-bar icon and move it to the Bin.
+## Clipboard
+
+1. Copy a few items with **⌘C** while Veylit is running.
+2. Open the **Clipboard** tab in the island. Type in the search field or scroll through the list.
+3. Click a row to copy it, then press **⌘V** in the destination app. Use the pin and trash buttons to keep an item at the top or remove it.
+4. Select **Full history** or press **Control–Option–V** for the floating window. Select **Show Preview** to load a copied link. Press **Return** to paste with Accessibility access, or **⌘V** after copying without it.
+
+History lives in memory. Quitting clears the list, including pins. Closing the island keeps the session. **Settings → Clipboard & Undo** controls new captures. **Settings → Privacy** offers a clipboard lock, and **Control–Option–P** toggles Privacy mode.
+
+## Other controls
+
+- **Control–Option–N** opens a floating note. Connect Apple Notes in **Settings → Notes** if you want to sync.
+- Drag a file to the **Shelf** to hold it or to **Drop** to send it to a nearby PC. Dragging files over the island can start device discovery.
+- **Settings → Island** controls Desktops, gestures and screen effects. Saved preferences override the defaults.
+- **Settings → General** offers launch at login. **Quit Veylit** in the menu bar ends the session.
+
+## Permissions
+
+AirPods battery readings use Bluetooth. Drop uses local network access and Bluetooth. Direct paste, desktop switching and some optional integrations use Accessibility. Desktop thumbnails require Screen Recording. Calendar, notifications and Apple Notes have separate controls in Settings.
+
+The manual updater points to upstream Veylit. Installing an official release replaces the custom build. See the [build guide](BUILD.md) to rebuild this fork.

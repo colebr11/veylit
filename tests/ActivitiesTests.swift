@@ -48,6 +48,9 @@ func runTests() {
 
     // Alarms and alerts
     let live = LiveCenter.shared
+    check(!P.alarms && !IslandTab.bar.contains(.today), "Today and alarms are off by default")
+    P.set(true, "alarms")
+    defer { P.defaults.removeObject(forKey: "alarms") }
     live.stopAlarm()
     live.setAlarm(Date().addingTimeInterval(-1))
     live.tick()
@@ -75,6 +78,18 @@ func runTests() {
     check(idle.height == 24 && idle.width == 180 + IslandModel.shared.flare * 2, "idle island is a virtual notch flush with the menu bar")
     model.start(minutes: 5)
     check(island.compactKind == .timer && island.targetSize.width > idle.width, "a running timer widens the island")
+    let media = MediaModel.shared
+    let deadline = model.end
+    media.active = true
+    media.playing = true
+    check(island.compactKind == .media && model.running && model.end == deadline, "Now Playing takes priority while the timer keeps running")
+    media.playing = false
+    check(island.compactKind == .timer, "pausing playback reveals the timer")
+    media.playing = true
+    check(island.compactKind == .media, "resuming playback brings Now Playing back")
+    media.active = false
+    check(island.compactKind == .timer && model.end == deadline, "stopping playback restores the same timer")
+    media.playing = false
     model.privacy = true
     check(island.compactKind == .privacy && island.displayMode == .compact, "privacy wins over everything")
     model.privacy = false

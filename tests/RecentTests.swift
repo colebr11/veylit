@@ -56,8 +56,8 @@ let img = NSImage(size: NSSize(width: 600, height: 160), flipped: false) { r in
     ("Invoice 4821" as NSString).draw(at: NSPoint(x: 30, y: 50), withAttributes: [.font: NSFont.systemFont(ofSize: 56), .foregroundColor: NSColor.black])
     return true
 }
-try! NSBitmapImageRep(data: img.tiffRepresentation!)!.representation(using: .png, properties: [:])!.write(to: root.appendingPathComponent("i.png"))
-let words = ClipboardModel.words(in: root.appendingPathComponent("i.png"))
+let png = NSBitmapImageRep(data: img.tiffRepresentation!)!.representation(using: .png, properties: [:])!
+let words = ClipboardModel.words(in: png)
 check(words.contains("4821"), "finds the text in a picture (\(words))")
 
 print("Tips")

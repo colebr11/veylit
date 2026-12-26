@@ -87,24 +87,40 @@ check(m.current.lines.map(\.text) == ["First", "body", "extra"], "Shortcuts adds
 NoteWindow.shared.hide()
 
 print("Deleting a copy")
-let clips = folder.appendingPathComponent("clips")
-try! FileManager.default.createDirectory(at: clips, withIntermediateDirectories: true)
-ClipboardModel.testFolder = clips
-try! png.write(to: clips.appendingPathComponent("p.png"))
+P.supportRoot = folder
+let board = NSPasteboard(name: NSPasteboard.Name("veylit-test-\(UUID().uuidString)"))
+defer { board.releaseGlobally() }
+let c = ClipboardModel(pasteboard: board)
 let now = Date()
-try! JSONEncoder().encode([ClipItem(kind: .text, text: "new", date: now), ClipItem(kind: .image, text: "Image", imageFile: "p.png", date: now.addingTimeInterval(-60)), ClipItem(kind: .text, text: "old", date: now.addingTimeInterval(-120))])
-    .write(to: clips.appendingPathComponent("history.json"))
-let c = ClipboardModel.shared
-c.load(); check(c.items.count == 3, "history loads")
-c.selection = 1; c.delete(c.filtered[1])
-check(c.items.map(\.text) == ["new", "old"] && FileManager.default.fileExists(atPath: clips.path + "/p.png"), "deleted, but its picture waits")
+board.clearContents()
+board.setString("old", forType: .string)
+c.capture(app: nil)
+board.clearContents()
+board.writeObjects([NSImage(data: png)!])
+c.capture(app: nil)
+board.clearContents()
+board.setString("new", forType: .string)
+c.capture(app: nil)
+check(c.items.count == 3 && c.items[1].kind == .image, "captures text and images in memory")
+let picture = c.items[1]
+check(c.image(for: picture) != nil && c.thumb(for: picture) != nil, "full image and thumbnail are available")
+c.selection = 1; c.delete(picture)
+check(c.items.map(\.text) == ["new", "old"] && c.image(for: picture) != nil, "deleted, but its picture waits")
 c.undoDelete()
-check(c.items.map(\.text) == ["new", "Image", "old"] && c.selection == 1 && c.deleted == nil, "undo puts it back in its place")
-c.delete(c.filtered[1]); c.forgetDeleted()
-check(!FileManager.default.fileExists(atPath: clips.path + "/p.png"), "once the window closes, the picture is gone too")
+check(c.items[1].id == picture.id && c.selection == 1 && c.deleted == nil, "undo puts it back in its place")
+c.delete(picture); c.forgetDeleted()
+check(c.image(for: picture) == nil && c.thumb(for: picture) == nil, "closing releases the deleted picture")
+c.togglePin(c.items[0])
+check(ClipboardModel(pasteboard: board).items.isEmpty, "a new session starts empty, including pins")
+check(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("Clipboard").path), "no clipboard history folder created")
 c.items = [ClipItem(kind: .text, text: "Un CAFÉ noir", date: now), ClipItem(kind: .link, text: "https://apple.com", date: now.addingTimeInterval(-5)), ClipItem(kind: .text, text: "", date: now.addingTimeInterval(-9))]
 c.query = "cafe"; check(c.filtered.map(\.text) == ["Un CAFÉ noir"], "search ignores capitals and accents")
 c.query = "zebra"; check(c.filtered.isEmpty, "nothing found")
+check(c.filtered(query: "cafe").count == 1 && c.query == "zebra", "island search leaves the floating window query alone")
+check(IslandTab.bar.contains(.clipboard), "clipboard history appears on the island")
+Activities.shared.privacy = true
+check(IslandTab.clipboard.hiddenForPrivacy, "privacy hides clipboard history")
+Activities.shared.privacy = false
 c.items.insert(ClipItem(kind: .text, text: "Zebra", date: now), at: 0); check(c.filtered.count == 1, "a new copy shows up in a search already on screen")
 c.query = ""; c.filter = .links; check(c.filtered.count == 1, "links only"); c.filter = .all; check(c.filtered.count == 4, "everything again")
 c.items[2].pinned = true; check(c.filtered.first?.pinned == true, "pinning moves it to the top at once")
@@ -121,10 +137,10 @@ check(L("http://apple.com/mac") == .site(URL(string: "https://apple.com/mac")!),
 check(L("https://a.com/b.MP4") == .video(URL(string: "https://a.com/b.MP4")!) && L("https://a.com/b.png") == .picture(URL(string: "https://a.com/b.png")!), "video and picture files")
 check(L("mailto:a@b.com") == .none && L("file:///etc/hosts") == .none && L("javascript:alert(1)") == .none, "only web links load")
 for u in ["https://a.com/reset-password?x=1", "https://a.com/invite/abc", "https://a.com/u?token=1", "https://a.com/unsubscribe", "https://a.com/x/9f8e7d6c5b4a39281706abcd", "http://localhost:3000", "http://192.168.1.1/", "https://u:p@a.com", "https://zoom.us/j/1?pwd=1", "https://login.a.com/", "http://printer.local", "https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUv/edit"] {
-    check(LinkPreview.looksPrivate(u), "waits for a click: \(u)")
+    check(LinkPreview.looksPrivate(u), "shows a private link warning: \(u)")
 }
 for u in ["https://apple.com", "https://www.tryveylit.com/", "https://en.wikipedia.org/wiki/MacBook_Pro", "https://github.com/code-savan/veylit", "https://youtu.be/dQw4w9WgXcQ?si=AbCdEfGhIjKlMnOp1234", "https://www.nytimes.com/2026/12/01/technology/a-long-story-about-computers.html"] {
-    check(!LinkPreview.looksPrivate(u), "loads by itself: \(u)")
+    check(!LinkPreview.looksPrivate(u), "ordinary link without a private link warning: \(u)")
 }
 check(TextLook.isCode("let a = 1;\nlet b = 2;") && TextLook.isCode("{\"a\": 1}") && !TextLook.isCode("Import duties are high.\nLet me know.") && !TextLook.isCode("git gud"), "code is told apart from writing")
 try? FileManager.default.removeItem(at: folder)

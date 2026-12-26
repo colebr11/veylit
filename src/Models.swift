@@ -13,28 +13,34 @@ enum P {
     static func double(_ k: String, _ d: Double) -> Double { defaults.object(forKey: k) == nil ? d : defaults.double(forKey: k) }
     static func set(_ v: Any?, _ k: String) { defaults.set(v, forKey: k) }
     static var hoverExpand: Bool { bool("hoverExpand", true) }
-    static var hudVolume: Bool { bool("hudVolume", true) }
-    static var hudBrightness: Bool { bool("hudBrightness", true) }
-    static var hudBattery: Bool { bool("hudBattery", true) }
-    static var gestures: Bool { bool("gestures", true) }
-    static var showCalendar: Bool { bool("showCalendar", true) }
-    static var idleMeeting: Bool { bool("idleMeeting", true) }
-    static var trackPeek: Bool { bool("trackPeek", true) }
+    static var hudVolume: Bool { bool("hudVolume", false) }
+    static var hudBrightness: Bool { bool("hudBrightness", false) }
+    static var hudBattery: Bool { bool("hudBattery", false) }
+    static var gestures: Bool { bool("gestures", false) }
+    static var showCalendar: Bool { bool("showCalendar", false) }
+    static var idleMeeting: Bool { showCalendar && bool("idleMeeting", false) }
+    static var alarms: Bool { bool("alarms", false) }
+    static var today: Bool {
+        showCalendar || alarms || iphoneActivities || bool("mirrorBanners", false) || bool("allowLocalAlerts", false)
+    }
+    static var secondPlayer: Bool { bool("secondPlayer", false) }
+    static var airPods: Bool { bool("airPodsBattery", true) }
+    static var trackPeek: Bool { bool("trackPeek", false) }
     static var idleClock: Bool { bool("idleClock", false) }
     static var launchAtLogin: Bool { bool("launchAtLogin", false) }
-    static var lockCard: Bool { bool("lockCards", true) }
-    static var lockTitles: Bool { bool("lockTitles", true) }
-    static var haptics: Bool { bool("haptics", true) }
+    static var lockCard: Bool { bool("lockCards", false) }
+    static var lockTitles: Bool { bool("lockTitles", false) }
+    static var haptics: Bool { bool("haptics", false) }
     static var alwaysVisible: Bool { bool("alwaysVisible", false) }
     static var preferredDisplay: String { defaults.string(forKey: "preferredDisplay") ?? "automatic" }
     static var style: IslandStyle { IslandStyle(rawValue: defaults.string(forKey: "islandStyle") ?? "") ?? .notch }
     static var compactIsland: Bool { bool("compactIsland", false) }
-    static var bluetooth: Bool { bool("bluetoothCards", true) }
+    static var bluetooth: Bool { bool("bluetoothCards", false) }
     static var clipboard: Bool { bool("clipboardHistory", true) }
     static var autoPrivacyShare: Bool { bool("autoPrivacyShare", true) }
     static var autoPrivacyCamera: Bool { bool("autoPrivacyCamera", false) }
-    static var autoPrivacyMirror: Bool { bool("autoPrivacyMirror", true) }
-    static var iphoneActivities: Bool { bool("iphoneActivities", true) }
+    static var autoPrivacyMirror: Bool { bool("autoPrivacyMirror", false) }
+    static var iphoneActivities: Bool { bool("iphoneActivities", false) }
 }
 
 // MARK: - Island
@@ -65,13 +71,18 @@ enum IslandStyle: String, CaseIterable, Identifiable {
 }
 
 enum IslandTab: String, CaseIterable, Identifiable {
-    case media, today, focus, spaces, shelf, drop, recent, devices, help
+    case media, today, focus, spaces, clipboard, shelf, drop, recent, devices, help
     var id: String { rawValue }
+    @MainActor var hiddenForPrivacy: Bool {
+        Activities.shared.privacy && [.today, .recent, .spaces, .clipboard].contains(self)
+    }
     /// Tabs shown in the tab bar. Devices opens from the battery button, help from the ?.
     static var bar: [IslandTab] {
         allCases.filter {
             switch $0 {
+            case .today: return P.today
             case .spaces: return P.spaces
+            case .clipboard: return P.clipboard
             case .drop: return P.drop
             case .recent: return P.undo
             case .devices, .help: return false
@@ -85,6 +96,7 @@ enum IslandTab: String, CaseIterable, Identifiable {
         case .today: return "Today"
         case .focus: return "Focus"
         case .spaces: return "Desktops"
+        case .clipboard: return "Clipboard"
         case .shelf: return "Shelf"
         case .drop: return "Drop"
         case .recent: return "Undo"
@@ -98,6 +110,7 @@ enum IslandTab: String, CaseIterable, Identifiable {
         case .today: return "calendar"
         case .focus: return "timer"
         case .spaces: return "square.grid.2x2.fill"
+        case .clipboard: return "doc.on.clipboard.fill"
         case .shelf: return "tray.full.fill"
         case .drop: return "paperplane.fill"
         case .recent: return "arrow.uturn.backward"
@@ -146,8 +159,9 @@ final class IslandModel {
     var compact = P.compactIsland
     /// Space either side of what's in the open island.
     var cardInset: CGFloat { compact ? 14 : 20 }
-    /// The Spaces tab makes the tab bar one icon longer.
-    private var expandedWidth: CGFloat { (compact ? 432 : 500) + (P.spaces ? 28 : 0) }
+    private var expandedWidth: CGFloat {
+        (compact ? 432 : 500) + CGFloat(max(0, IslandTab.bar.count - 4)) * 28
+    }
     var hud: HUDKind?
     var hudValue: Double = 0
     var hudCharging = false
@@ -180,8 +194,8 @@ final class IslandModel {
         if hud != nil { return .hud }
         if DropModel.shared.activeTransfer != nil || DropModel.shared.link != nil { return .drop }
         if LiveCenter.shared.activities.first != nil { return .activity }
-        if a.hasTimer { return .timer }
         if MediaModel.shared.active && MediaModel.shared.playing { return .media }
+        if a.hasTimer { return .timer }
         if P.idleMeeting && CalendarModel.shared.minutesAway != nil { return .meeting }
         if a.taskPinned && !a.task.isEmpty { return .task }
         if !a.files.isEmpty { return .shelf }
@@ -204,12 +218,13 @@ final class IslandModel {
 
     var expandedContentHeight: CGFloat {
         if dropTargeted && P.drop { return 104 }
-        if Activities.shared.privacy && [.today, .recent, .spaces].contains(tab) { return 92 }
+        if tab.hiddenForPrivacy { return 92 }
         switch tab {
         case .media: return MediaModel.shared.active ? (compact ? 116 : 138) + (SecondPlayer.shared.shown == nil ? 0 : (compact ? 43 : 48)) : 72
         case .today: return TodayLayout.height
         case .focus: return Activities.shared.hasTimer ? 104 : 88
         case .spaces: return SpacesModel.shared.cardHeight
+        case .clipboard: return ClipboardCard.height
         case .shelf: return Activities.shared.files.isEmpty ? 100 : 128
         case .drop: return DropModel.shared.cardHeight
         case .recent: return RecentCard.height
@@ -260,7 +275,7 @@ final class IslandModel {
         if Activities.shared.hasTimer && !MediaModel.shared.playing { return .focus }
         if MediaModel.shared.playing { return .media }
         if Activities.shared.hasTimer { return .focus }
-        return tab == .devices || tab == .help ? .media : tab
+        return IslandTab.bar.contains(tab) ? tab : .media
     }
 
     // MARK: transient states

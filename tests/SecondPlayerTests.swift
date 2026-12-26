@@ -6,6 +6,9 @@ func check(_ what: String, _ ok: Bool) { print(ok ? "  ok    \(what)" : "  FAIL 
 
 MainActor.assumeIsolated {
     let second = SecondPlayer.shared, media = MediaModel.shared
+    check("second player is off by default", !P.secondPlayer)
+    P.set(true, "secondPlayer")
+    defer { P.defaults.removeObject(forKey: "secondPlayer") }
     let spotify = "com.spotify.client", music = "com.apple.Music"
     second.isRunning = { _ in true }
 

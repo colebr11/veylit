@@ -180,7 +180,7 @@ struct DropGuide: View {
 
     var body: some View {
         let m = DropModel.shared
-        let choices = m.guideForPhone ? [.android] : trouble.general ? DropSystem.allCases : DropSystem.windows
+        let choices = m.guideForPhone ? [.android] : trouble.general && P.dropAndroid ? DropSystem.allCases : DropSystem.windows
         let system = choices.first { $0.rawValue == stored } ?? choices[0]
         let steps = trouble.steps(on: system)
         VStack(alignment: .leading, spacing: Space.s) {
@@ -267,10 +267,11 @@ private struct SystemPicker: View {
 struct DropSetupSection: View {
     @AppStorage("dropGuideWindows") private var stored = 11
     var body: some View {
-        let system = DropSystem(rawValue: stored) ?? .windows11
+        let choices = P.dropAndroid ? DropSystem.allCases : DropSystem.windows
+        let system = choices.first { $0.rawValue == stored } ?? .windows11
         Section {
-            Picker("Send to", selection: $stored) {
-                ForEach(DropSystem.allCases) { Text($0.title).tag($0.rawValue) }
+            Picker("Send to", selection: Binding(get: { system.rawValue }, set: { stored = $0 })) {
+                ForEach(choices) { Text($0.title).tag($0.rawValue) }
             }.pickerStyle(.segmented)
             ForEach(DropTrouble.setup.steps(on: system)) { step in
                 Label {

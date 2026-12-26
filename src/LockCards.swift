@@ -42,7 +42,7 @@ final class LockCards {
 
     static var showsMedia: Bool { MediaModel.shared.active && !Activities.shared.privacy }
     private var hasContent: Bool {
-        Self.showsMedia || Activities.shared.hasTimer || LiveCenter.shared.alarmRinging || LiveCenter.shared.alarmDate != nil
+        Self.showsMedia || Activities.shared.hasTimer || LiveCenter.shared.alarmRinging || (P.alarms && LiveCenter.shared.alarmDate != nil)
     }
 
     static let margin: CGFloat = 30

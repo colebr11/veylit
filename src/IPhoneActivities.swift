@@ -48,6 +48,12 @@ final class IPhoneActivityBridge {
     private static let hosts = ["com.apple.controlcenter", "com.apple.systemuiserver", "com.apple.ScreenContinuity", "com.apple.liveactivitiesui", "com.apple.LiveActivitiesUI"]
 
     func start() {
+        timer?.invalidate()
+        timer = nil
+        guard P.iphoneActivities else {
+            LiveCenter.shared.activities.removeAll { $0.source == .iphone }
+            return
+        }
         let t = Timer(timeInterval: 4, repeats: true) { _ in MainActor.assumeIsolated { IPhoneActivityBridge.shared.scan() } }
         t.tolerance = 1
         RunLoop.main.add(t, forMode: .common)
@@ -95,6 +101,7 @@ final class IPhoneActivityBridge {
             let result = found
             Task { @MainActor in
                 IPhoneActivityBridge.shared.busy = false
+                guard P.iphoneActivities else { return }
                 let live = LiveCenter.shared
                 for a in result { live.upsertActivity(a) }
                 for old in live.activities where old.source == .iphone && !result.contains(where: { $0.id == old.id }) { live.endActivity(old.id) }

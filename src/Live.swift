@@ -73,12 +73,29 @@ final class LiveCenter: NSObject, UNUserNotificationCenterDelegate {
         center?.delegate = self
         refreshPermission()
         LockCards.shared.start()
+        syncBanners()
+        syncAlarms()
+        IPhoneActivityBridge.shared.start()
+    }
+
+    func syncBanners() {
+        bannerTimer?.invalidate()
+        bannerTimer = nil
+        guard P.bool("mirrorBanners", false) else { return }
         let t = Timer(timeInterval: 1.5, repeats: true) { _ in Task { @MainActor in LiveCenter.shared.scanBanners() } }
         t.tolerance = 0.4
         RunLoop.main.add(t, forMode: .common)
         bannerTimer = t
+    }
+
+    func syncAlarms() {
+        guard P.alarms else {
+            alarmRinging = false
+            if visible?.kind == "alarm" { dismissVisible() }
+            center?.removePendingNotificationRequests(withIdentifiers: ["veylit.alarm"])
+            return
+        }
         if let date = alarmDate, date > Date() { scheduleAlarmNotification(date) }
-        IPhoneActivityBridge.shared.start()
     }
 
     // MARK: live activities
@@ -157,6 +174,7 @@ final class LiveCenter: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func setAlarm(_ date: Date) {
+        guard P.alarms else { return }
         alarmDate = date; alarmRinging = false
         P.set(date.timeIntervalSince1970, "alarmDate")
         scheduleAlarmNotification(date)
@@ -164,7 +182,7 @@ final class LiveCenter: NSObject, UNUserNotificationCenterDelegate {
 
     private func scheduleAlarmNotification(_ date: Date) {
         center?.removePendingNotificationRequests(withIdentifiers: ["veylit.alarm"])
-        guard P.bool("liveNotifications", false), date > Date() else { return }
+        guard P.alarms, P.bool("liveNotifications", false), date > Date() else { return }
         let content = UNMutableNotificationContent(); content.title = "Veylit alarm"; content.body = "Time's up."; content.sound = .default
         center?.add(UNNotificationRequest(identifier: "veylit.alarm", content: content, trigger: UNTimeIntervalNotificationTrigger(timeInterval: max(1, date.timeIntervalSinceNow), repeats: false)))
     }
@@ -182,7 +200,7 @@ final class LiveCenter: NSObject, UNUserNotificationCenterDelegate {
     func tick() {
         let now = Date()
         CalendarModel.shared.tick()
-        if let date = alarmDate, date <= now {
+        if P.alarms, let date = alarmDate, date <= now {
             alarmDate = nil; P.set(nil, "alarmDate"); alarmRinging = true; lastSound = now
             post(title: "Alarm", detail: "Snooze for five minutes or stop it.", kind: "alarm", notify: false)
             if !Activities.shared.privacy { NSSound(named: "Glass")?.play() }
@@ -198,7 +216,10 @@ final class LiveCenter: NSObject, UNUserNotificationCenterDelegate {
         }
         let sys = SystemModel.shared
         let low = sys.hasBattery && sys.batteryLevel <= 20 && !sys.plugged
-        if low && !lastBatteryLow { LivingLight.shared.moment(warm: true); post(title: "Battery at \(sys.batteryLevel)%", detail: "Connect power when it suits you.", kind: "battery") }
+        if low && !lastBatteryLow {
+            LivingLight.shared.moment(warm: true)
+            if P.hudBattery { post(title: "Battery at \(sys.batteryLevel)%", detail: "Connect power when it suits you.", kind: "battery") }
+        }
         lastBatteryLow = low
         if now.timeIntervalSince(lastPermissionRefresh) > 60 { lastPermissionRefresh = now; refreshPermission(); expireActivities() }
     }
@@ -215,7 +236,10 @@ final class LiveCenter: NSObject, UNUserNotificationCenterDelegate {
         completionHandler([.banner, .list])
     }
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
-        Task { @MainActor in IslandController.shared?.open(.today); completionHandler() }
+        Task { @MainActor in
+            if P.today { IslandController.shared?.open(.today) }
+            completionHandler()
+        }
     }
 
     func requestBannerAccess() {

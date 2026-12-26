@@ -1,10 +1,8 @@
 // Live previews for the clipboard window: videos play a few quiet seconds,
 // websites show their top section, files show what's inside them.
 //
-// Looking at a link means visiting it, so this is careful: nothing loads until a
-// clip has been selected for a moment, visits use a throwaway browser session with
-// no cookies, and links that look private (sign-in, reset, invite, long codes) or
-// local wait for a click, because opening one can use it up.
+// Every link preview requires a click. Browsing uses a nonpersistent session.
+// Warn about private links because visiting one can use it up.
 
 import AppKit
 import SwiftUI
@@ -160,7 +158,7 @@ final class LinkLoader: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     func stop() {
         timer?.cancel(); lookup?.cancel()
         if let web { web.stopLoading(); web.navigationDelegate = nil; web.configuration.userContentController.removeAllScriptMessageHandlers(); web.loadHTMLString("", baseURL: nil) }
-        web = nil; frame = nil; muted = true
+        web = nil; frame = nil; muted = true; stage = .waiting
     }
 
     private func fail() { stop(); stage = .failed }
@@ -285,8 +283,7 @@ private struct WebBox: NSViewRepresentable {
 struct LinkCard: View {
     let item: ClipItem
     @State private var loader = LinkLoader()
-    @AppStorage("clipLinkPreviews") private var allowed = true
-    @State private var asked = false
+    @State private var pictureTask: Task<Void, Never>?
     @State private var failed = false
     private let width: CGFloat = 435, height: CGFloat = 245
 
@@ -295,9 +292,10 @@ struct LinkCard: View {
     private var host: String { URL(string: item.text)?.host?.replacingOccurrences(of: "www.", with: "") ?? "Link" }
 
     var body: some View {
-        let shot = LinkShots.shared.all[item.text], visible = ClipboardModel.shared.visible
+        let shot = LinkShots.shared.all[item.text]
+        let canPreview = ClipboardModel.shared.visible && !Activities.shared.privacy
         VStack(alignment: .leading, spacing: 10) {
-            stage(shot)
+            stage(shot, canPreview: canPreview)
                 .frame(maxWidth: .infinity, maxHeight: height)
                 .background(Color.black.opacity(0.35))
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -312,37 +310,46 @@ struct LinkCard: View {
             }
         }
         .padding(Space.l)
-        // Moving through the list quickly loads nothing. Resting on a clip does.
-        .task(id: "\(visible)\(allowed)\(Activities.shared.privacy)") {
-            guard visible, !Activities.shared.privacy else { loader.stop(); return }
-            guard allowed, !LinkPreview.looksPrivate(item.text), isVideo || shot?.image == nil else { return }
-            try? await Task.sleep(for: .milliseconds(200))
-            if !Task.isCancelled { start() }
+        .onChange(of: canPreview) { _, allowed in
+            if !allowed { stop() }
         }
-        .onDisappear { loader.stop() }
+        .onDisappear { stop() }
+    }
+
+    private func stop() {
+        pictureTask?.cancel()
+        pictureTask = nil
+        failed = false
+        loader.stop()
     }
 
     private func start(whole: Bool = false) {
-        guard !Activities.shared.privacy else { return }
-        asked = true; failed = false
+        guard ClipboardModel.shared.visible, !Activities.shared.privacy, pictureTask == nil else { return }
+        failed = false
         if case .picture(let url) = link {
-            Task { if let d = await LinkLoader.fetch(url, limit: 25_000_000), let i = NSImage.shrunk(d, to: 1200) { LinkShots.shared.put(item.text) { $0.image = i } } else { failed = true } }
+            pictureTask = Task {
+                let data = await LinkLoader.fetch(url, limit: 25_000_000)
+                guard !Task.isCancelled else { return }
+                pictureTask = nil
+                guard let data, let image = NSImage.shrunk(data, to: 1200) else { failed = true; return }
+                LinkShots.shared.put(item.text) { $0.image = image }
+            }
         } else if link != .none { loader.load(link, key: item.text, width: width, whole: whole) }
     }
 
-    @ViewBuilder private func stage(_ shot: LinkShots.Shot?) -> some View {
+    @ViewBuilder private func stage(_ shot: LinkShots.Shot?, canPreview: Bool) -> some View {
         ZStack {
-            if let image = shot?.image {
+            if let image = shot?.image, !isVideo || loader.stage != .waiting {
                 if case .picture = link { Image(nsImage: image).resizable().scaledToFit() }
                 else { Color.clear.overlay(alignment: isVideo ? .center : .top) { Image(nsImage: image).resizable().scaledToFill() }.clipped() }
             } else {
                 VStack(spacing: 10) {
                     Image(systemName: isVideo ? "play.rectangle.fill" : "globe").font(.system(size: 28, weight: .medium)).foregroundStyle(item.tint)
                     if loader.stage == .failed || failed { Text("No preview for this one").font(.system(size: 12)).foregroundStyle(Ink.secondary) }
-                    else if loader.stage == .loading || (asked && loader.stage == .waiting) { ProgressView().controlSize(.small) }
-                    else if link != .none && (!allowed || LinkPreview.looksPrivate(item.text)) {
+                    else if loader.stage == .loading || pictureTask != nil { ProgressView().controlSize(.small) }
+                    else if link != .none && canPreview && loader.stage == .waiting {
                         Button("Show Preview") { start() }.buttonStyle(ChipButtonStyle())
-                        if allowed { Text("This link may be private, so Veylit hasn't opened it.").font(.system(size: 12)).foregroundStyle(Ink.secondary) }
+                        if LinkPreview.looksPrivate(item.text) { Text("This link may be private. Opening it could use it up.").font(.system(size: 12)).foregroundStyle(Ink.secondary) }
                     }
                 }
             }
